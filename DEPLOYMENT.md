@@ -94,13 +94,16 @@ longer-lived setup, keep it in Secret Manager and use `--set-secrets` instead.
 To stream traces to LangSmith from the running service, add
 `--set-env-vars LANGSMITH_TRACING=true,LANGSMITH_API_KEY=...` as well.
 
-Live demo: https://citera-634289062173.us-central1.run.app
+No public demo is running, so there is no live link.
 
-> **Heads up on cost.** The Streamlit surface is public and not rate limited
-> (the token-bucket limiter guards the FastAPI in `api/`, not the UI), so an
-> open URL exposes your Anthropic spend to anyone who finds it. For a durable
-> public demo, put it behind auth or a rate limit, or take it down when not in
-> use with `gcloud run services delete citera --region us-central1`.
+> **Heads up on cost.** With `DEMO_MODE` set, the Streamlit UI has one global
+> rate limit (`APP_RATE_LIMIT_RPS`, default 0.1 queries a second with a burst of
+> 10, in `app/guard.py`) and an optional shared password (`APP_PASSWORD`). The
+> limit lives in memory, so each instance has its own, and there is no daily
+> dollar cap in the UI (the FastAPI in `api/` has one, `DAILY_BUDGET_USD`). An
+> open URL can still spend money, so set a password or use prepaid credit with
+> auto-reload off, and take the service down when not in use with
+> `gcloud run services delete citera --region us-central1`.
 
 ---
 
