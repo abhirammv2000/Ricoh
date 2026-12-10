@@ -105,7 +105,8 @@ timeout code. That is how the 529-versus-deadline interaction and the cancelled 
 
 - No dashboards, and the alert thresholds are guesses made before there was traffic.
 - Limits and the budget are per process. A shared store is the next step for more than one container.
-- A changed document needs a manual rebuild and restart.
+- A changed document needs `python -m src.index_sync` and a restart. The sync re-embeds only what changed and never
+  writes to the live index, but nothing runs it automatically.
 - The answer-quality figures come from [EVALUATION.md](EVALUATION.md). Their judge has not been checked against human
   labels (0 of 30 labelled), and the 100 questions were generated from the documents.
 - The model was not compared against other models under the new defenses, and the production model was not used in

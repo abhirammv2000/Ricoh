@@ -12,6 +12,7 @@ Ricoh/
 │   ├── __init__.py
 │   ├── config.py                # Centralised configuration
 │   ├── ingest.py                # PDF parsing + chunking pipeline
+│   ├── index_sync.py            # Incremental index update into a new folder
 │   ├── retriever.py             # Hybrid retrieval (ChromaDB + BM25 + RRF + optional reranker)
 │   ├── azure_retriever.py       # Optional Azure AI Search backend (keyword, vector, hybrid, semantic)
 │   ├── llm_factory.py           # LLM provider abstraction
@@ -42,6 +43,7 @@ Ricoh/
 │   ├── provider_bakeoff.py      # Cross-provider synthesizer comparison
 │   ├── run_paid_batch.sh        # The judged runs that need Anthropic credits
 │   ├── sweep_embeddings.py      # Retrieval-only embedding-model comparison
+│   ├── sweep_chunk_size.py      # Retrieval-only chunk size and overlap comparison
 │   ├── reranker_sweep.py        # Retrieval-only reranker-model comparison
 │   ├── query_transform_sweep.py # Retrieval-only HyDE and multi-query comparison
 │   ├── azure_search_eval.py     # Azure AI Search vs the local retriever, retrieval only

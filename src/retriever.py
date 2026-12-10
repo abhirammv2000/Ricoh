@@ -216,6 +216,27 @@ class HybridRetriever:
             logger.warning("build_index called with empty chunk list.")
             return
 
+        self._upsert(chunks)
+        self._rebuild_bm25(chunks)
+
+    def apply_changes(self, remove_documents: set[str], new_chunks: list[dict[str, Any]]) -> None:
+        """Delete every chunk of the named documents, add new_chunks, and rebuild BM25 from what is left.
+
+        Only new_chunks are embedded, which is the expensive part, so an update costs time in proportion to what
+        changed. BM25 has no incremental update, but rebuilding it from the stored chunks takes about a second.
+        index_sync.py calls this on a copy of the live index, never on the live one.
+        """
+        for name in sorted(remove_documents):
+            self._collection.delete(where={"source_document": name})
+        if new_chunks:
+            self._upsert(new_chunks)
+        kept = [c for c in self._bm25_chunks if c["source_document"] not in remove_documents]
+        all_chunks = kept + list(new_chunks)
+        if not all_chunks:
+            raise ValueError("the update would leave the index empty")
+        self._rebuild_bm25(all_chunks)
+
+    def _upsert(self, chunks: list[dict[str, Any]]) -> None:
         # chroma caps a single upsert at about 41k docs, so go in batches of 5000
         batch_size = 5_000
 
@@ -245,6 +266,7 @@ class HybridRetriever:
                 min(i + batch_size, len(chunks)) - 1,
             )
 
+    def _rebuild_bm25(self, chunks: list[dict[str, Any]]) -> None:
         # plain lowercase split, no stemming, so codes like SC542 still match
         tokenised_corpus = [
             c["text"].lower().split() for c in chunks
