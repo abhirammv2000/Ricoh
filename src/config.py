@@ -102,7 +102,7 @@ CHROMA_COLLECTION_NAME: str = "ricoh_manuals"
 EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "")
 
 # chunk size is counted in words, not tokens, so ingest needs no tokenizer
-CHUNK_SIZE: int = 500        # words per chunk
+CHUNK_SIZE: int = 500        # words per chunk, measured against 9 other settings in eval/chunk_size_sweep.md
 CHUNK_OVERLAP: int = 50      # words shared between neighbouring chunks
 
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (".pdf",)
