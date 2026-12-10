@@ -78,9 +78,24 @@ python -m src.index_manifest check --persist-dir /path/to/index     # prints pro
 python -m src.index_manifest write --persist-dir /path/to/index     # for an index built before manifests existed
 ```
 
-To change the index, do not edit the live one. Build the new one in a new folder (`python -m src.ingest`, then
-`check`), point `CHROMA_DIR` at it and restart. If the new index is bad the instance stays not ready and takes no
-traffic, which is the safe way for a bad index to fail. Changing `EMBEDDING_MODEL` needs a new index built with it.
+To change the index, do not edit the live one. `src.index_sync` writes an updated index to a new folder and checks it:
+
+```
+python -m src.index_sync --out /path/to/next_index            # re-embeds only added and changed documents
+python -m src.index_sync --out /path/to/next_index --full     # everything, e.g. for a new EMBEDDING_MODEL
+```
+
+It compares a sha256 of each PDF with `documents.json` in the live index, copies the live index, deletes the chunks
+of removed and changed documents, embeds the new ones and rebuilds BM25. On the full corpus a full build takes about
+95 s and an update of one changed, one removed and one added document about 3 s. A file it cannot read (damaged,
+encrypted, or a scan with no text layer) and an exact copy of another file are skipped and listed, never fatal, and a
+changed file that cannot be read keeps its old chunks. A crash halfway leaves the live index untouched; run it again.
+An index built before `documents.json` existed gets a full build the first time.
+
+Then point `CHROMA_DIR` at the new folder and restart. If the new index is bad the instance stays not ready and takes
+no traffic, which is the safe way for a bad index to fail. With more than one container, restart them one at a time
+and the switch has no downtime. Changing `EMBEDDING_MODEL` or the chunk size needs `--full`; the sync refuses to mix
+them into an existing index.
 
 ## Targets
 
@@ -206,7 +221,8 @@ also lists such chunks.
 
 - **No dashboards.** The metrics are there. Drawing them is the next job.
 - **Limits are per process.** See Capacity.
-- **No automatic reindexing.** A changed document needs a rebuild and a restart, as above.
+- **No automatic reindexing.** Nothing watches the documents folder. A changed document needs `src.index_sync` and a
+  restart, as above, which re-embeds only what changed.
 - **The answer-quality figures are not from this service.** They are from `docs/EVALUATION.md`, measured on 100
   questions with a model judge that has not been checked against human labels.
 - **Never used by real users.** It was proved with the fake provider, the Docker image and the local checks listed in

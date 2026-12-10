@@ -12,6 +12,7 @@ Ricoh/
 │   ├── __init__.py
 │   ├── config.py                # Centralised configuration
 │   ├── ingest.py                # PDF parsing + chunking pipeline
+│   ├── index_sync.py            # Incremental index update into a new folder
 │   ├── retriever.py             # Hybrid retrieval (ChromaDB + BM25 + RRF + optional reranker)
 │   ├── azure_retriever.py       # Optional Azure AI Search backend (keyword, vector, hybrid, semantic)
 │   ├── llm_factory.py           # LLM provider abstraction

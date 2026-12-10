@@ -20,6 +20,7 @@ from src.config import (
     DATA_DIR,
     SUPPORTED_EXTENSIONS,
 )
+from src.index_manifest import sha256_file
 from src.vision_ingest import get_cached_description
 
 logger = logging.getLogger(__name__)
@@ -139,18 +140,38 @@ def chunk_pages(
     return chunks
 
 
-def ingest_all(data_dir: str | Path = DATA_DIR) -> list[dict[str, Any]]:
-    """Extract and chunk every PDF in data_dir."""
+def list_documents(data_dir: str | Path) -> list[Path]:
+    """The PDFs in data_dir, sorted by name, so which of two duplicates is kept does not depend on the disk."""
     data_dir = Path(data_dir)
     if not data_dir.exists():
-        logger.warning("Data directory '%s' does not exist.", data_dir)
         return []
+    return sorted(f for f in data_dir.iterdir() if f.suffix.lower() in SUPPORTED_EXTENSIONS)
 
-    pdf_files = sorted(
-        f for f in data_dir.iterdir()
-        if f.suffix.lower() in SUPPORTED_EXTENSIONS
-    )
 
+def read_document(pdf_path: str | Path) -> tuple[list[dict[str, Any]], str | None]:
+    """The pages of one PDF, or no pages and the reason it cannot be indexed.
+
+    A bad file is reported, never fatal: before this, one damaged PDF stopped the whole ingest. The reasons are a
+    file PyMuPDF cannot open, a password, no pages, or no text on any page, which is what a scan looks like (the
+    corpus has none, so there is no OCR step; a scan is skipped rather than indexed as nothing).
+    """
+    try:
+        with fitz.open(pdf_path) as doc:
+            if doc.needs_pass:
+                return [], "is encrypted"
+            if doc.page_count == 0:
+                return [], "has no pages"
+        pages = extract_pages(pdf_path)
+    except Exception as exc:  # PyMuPDF raises several types for a damaged file
+        return [], f"could not be read ({type(exc).__name__})"
+    if not pages:
+        return [], "has no text layer (a scan, which would need OCR)"
+    return pages, None
+
+
+def ingest_all(data_dir: str | Path = DATA_DIR) -> list[dict[str, Any]]:
+    """Extract and chunk every PDF in data_dir, skipping files that cannot be indexed and exact duplicates."""
+    pdf_files = list_documents(data_dir)
     if not pdf_files:
         logger.warning("No PDF files found in '%s'.", data_dir)
         return []
@@ -158,15 +179,27 @@ def ingest_all(data_dir: str | Path = DATA_DIR) -> list[dict[str, Any]]:
     logger.info("Found %d PDF(s) in '%s'.", len(pdf_files), data_dir)
 
     all_chunks: list[dict[str, Any]] = []
+    seen: dict[str, str] = {}  # file hash -> the first file name with it
+    skipped = 0
     for pdf_path in pdf_files:
-        pages = extract_pages(pdf_path)
-        chunks = chunk_pages(pages)
-        all_chunks.extend(chunks)
+        digest = sha256_file(pdf_path)
+        if digest in seen:
+            logger.warning("Skipping '%s': a duplicate of '%s'.", pdf_path.name, seen[digest])
+            skipped += 1
+            continue
+        seen[digest] = pdf_path.name
+        pages, problem = read_document(pdf_path)
+        if problem:
+            logger.warning("Skipping '%s': it %s.", pdf_path.name, problem)
+            skipped += 1
+            continue
+        all_chunks.extend(chunk_pages(pages))
 
     logger.info(
-        "Ingestion complete: %d total chunks from %d PDF(s).",
+        "Ingestion complete: %d total chunks from %d PDF(s), %d skipped.",
         len(all_chunks),
-        len(pdf_files),
+        len(pdf_files) - skipped,
+        skipped,
     )
     return all_chunks
 

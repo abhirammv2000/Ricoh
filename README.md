@@ -87,7 +87,7 @@ Run the tests with `pip install -r requirements-dev.txt` and `pytest`. They run 
 
 ## Limits
 
-- It needs the PDFs ingested up front. It doesn't pick up document changes on its own.
+- It doesn't watch the documents folder. `python -m src.index_sync` applies changes by re-embedding only the documents that changed, into a new index folder, and skips damaged files and duplicates ([docs/OPERATIONS.md](docs/OPERATIONS.md#the-index)).
 - An answer takes about 10 to 15 seconds, which is too slow for live phone support.
 - Declining is barely measured. The 100 generated questions are all answerable, and only 2 curated questions have no answer in the documents.
 - The judge is a Claude model. A second Claude model agreed with it on 30 answers, but it has not been checked against human labels.
