@@ -418,7 +418,7 @@ Two facts about the corpus come first, because they explain most of the result:
 | 800 / 80 | 1,027 | 2,263 | 0.71 | 0.93 | 7 | 0.929 | 0.933 |
 | whole page | 986 | 2,321 | 0.71 | 0.93 | 7 | 0.929 | 0.933 |
 | 200 / 0 | 2,500 | 872 | 0.75 | 0.92 | 8 | 0.914 | 0.933 |
-| 200 / 50 | 2,840 | 885 | 0.74 | 0.93 | 7 | 0.914 | 0.967 |
+| 200 / 50 | 2,840 | 885 | 0.73 | 0.93 | 7 | 0.914 | 0.967 |
 | 500 / 0 | 1,321 | 1,731 | 0.74 | 0.96 | 4 | 0.971 | 0.933 |
 | 500 / 100 | 1,327 | 1,792 | 0.77 | 0.95 | 5 | 0.957 | 0.933 |
 
@@ -429,6 +429,19 @@ Two facts about the corpus come first, because they explain most of the result:
 **500 words has the best recall@1 and MRR of any setting,** and recall@5 at or near the top.
 
 **Overlap barely matters.** At 500 words, 0, 50 and 100 words of overlap give 1,321, 1,322 and 1,327 chunks, because most pages are one chunk and the rest are split in two either way. 500 / 0 misses two fewer questions (Q58 and Q83), but the gain is dev-only (holdout is 0.933 for all three), recall@1 drops from 0.78 to 0.74, and two questions is inside the noise of every other comparison in this section. Same pattern as the reranker and the planner.
+
+**Small-to-big does not beat it either.** The usual fix for "small chunks retrieve well, big chunks answer well" is to search small chunks and send each hit's whole page. Searching 100- to 300-word chunks and sending the first 5 distinct pages:
+
+| method | words sent to the model | recall@1 | recall@5 | missed |
+|---|---|---|---|---|
+| **500 / 50 chunks (current)** | 1,749 | **0.78** | 0.94 | 6 |
+| 100 / 10 chunks -> page, top_k 10 / 20 | 2,412 / 2,392 | 0.67 | 0.91 / 0.92 | 9 / 8 |
+| 200 / 20 chunks -> page, top_k 10 / 20 | 2,332 / 2,424 | 0.67 / 0.71 | 0.92 / 0.94 | 8 / 6 |
+| 300 / 30 chunks -> page, top_k 10 | 2,356 | 0.73 | 0.92 | 8 |
+
+The best variant ties on recall@5, puts the right document first less often (0.71 against 0.78) and sends 40% more text, which is more tokens on every query. It is the expected result for this corpus: two thirds of pages are already one chunk, so a 500-word chunk mostly *is* the page.
+
+One repeatability note: re-running the sweep moved recall@1 for 200 / 50 from 0.74 to 0.73, one question changing places at rank 1, so approximate search on the 2,840-chunk index is not perfectly repeatable. Every other number, including the production 500 / 50 index, repeated exactly.
 
 So 500 / 50 stays. It is now a measured choice rather than a default. One caveat: the 100 questions were generated from 500-word chunks, which could favour this size slightly. The scoring is at document level, so the bias is limited, but a set written by real users would settle it.
 

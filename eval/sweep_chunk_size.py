@@ -158,7 +158,49 @@ def measure(size: int, overlap: int) -> dict[str, Any]:
     }
 
 
-def render(stats: dict[str, Any], results: list[dict[str, Any]]) -> str:
+def measure_small_to_big(size: int, overlap: int, top_k: int, page_words: dict[tuple[str, int], int]) -> dict[str, Any]:
+    """Search small chunks, then hand the model each hit's whole page (its parent), the first FINAL_K distinct pages.
+
+    Small chunks fit inside the embedder's 256 tokens and a page gives the model the full context, which is the
+    argument for small-to-big. Scored the same way as measure(), so the rows compare directly.
+    """
+    from src.retriever import HybridRetriever
+
+    retriever = HybridRetriever(persist_dir=INDEX_ROOT / _label(size, overlap))
+    questions = json.load(open(QUESTIONS_PATH, encoding="utf-8"))["questions"]
+    rows: dict[str, list] = {"all": [], "dev": [], "holdout": []}
+    missed: list[int] = []
+    context_words: list[int] = []
+    for q in questions:
+        vector = retriever._vector_search(q["question"], top_k=top_k)
+        keyword = retriever._bm25_search(q["question"], top_k=top_k)
+        parents: list[tuple[str, int]] = []
+        for hit in retriever._rrf_fuse(vector, keyword, final_k=2 * top_k):
+            parent = (hit["source_document"], int(hit["page_number"]))
+            if parent not in parents:
+                parents.append(parent)
+        parents = parents[:FINAL_K]
+        ranked = list(dict.fromkeys(doc for doc, _ in parents))
+        score = _score_one(ranked, q["expected_sources"], q.get("provenance") == "generated")
+        rows["all"].append(score)
+        rows[q.get("split", "dev")].append(score)
+        if score["recall@5"] == 0.0:
+            missed.append(q["id"])
+        context_words.append(sum(page_words[p] for p in parents))
+    return {
+        "name": f"{_name(size, overlap)} -> page, top_k {top_k}",
+        "context_words_mean": round(statistics.mean(context_words)),
+        "all": _agg(rows["all"]),
+        "dev": _agg(rows["dev"]),
+        "holdout": _agg(rows["holdout"]),
+        "missed": sorted(missed),
+    }
+
+
+SMALL_TO_BIG: list[tuple[int, int, int]] = [(100, 10, 10), (100, 10, 20), (200, 20, 10), (200, 20, 20), (300, 30, 10)]
+
+
+def render(stats: dict[str, Any], results: list[dict[str, Any]], small_to_big: list[dict[str, Any]]) -> str:
     share = stats["share_pages_at_most"]
     lines = [
         "# Chunk size and overlap sweep (retrieval only)",
@@ -193,6 +235,26 @@ def render(stats: dict[str, Any], results: list[dict[str, Any]]) -> str:
             f"| {h['dev']['recall@5']:.3f} | {h['holdout']['recall@5']:.3f} "
             f"| {r['methods']['vector']['all']['recall@5']:.2f} | {r['methods']['bm25']['all']['recall@5']:.2f} |"
         )
+    current = next(r for r in results if r["current"])["methods"]["hybrid"]
+    lines += [
+        "",
+        "## Small-to-big: search small chunks, send the whole page",
+        "",
+        "Hybrid search over small chunks, then each hit is replaced by its page and the first 5 distinct pages go "
+        "to the model. top_k is per retriever. Context is the mean words in those 5 pages.",
+        "",
+        "| method | context | R@1 | R@5 | MRR | missed | dev R@5 | holdout R@5 |",
+        "|---|---|---|---|---|---|---|---|",
+        f"| **500 / 50 chunks (current)** | {next(r for r in results if r['current'])['context_words_mean']} "
+        f"| {current['all']['recall@1']:.2f} | {current['all']['recall@5']:.2f} | {current['all']['mrr']:.2f} "
+        f"| {len(current['missed'])} | {current['dev']['recall@5']:.3f} | {current['holdout']['recall@5']:.3f} |",
+    ]
+    for r in small_to_big:
+        lines.append(
+            f"| {r['name']} | {r['context_words_mean']} | {r['all']['recall@1']:.2f} | {r['all']['recall@5']:.2f} "
+            f"| {r['all']['mrr']:.2f} | {len(r['missed'])} | {r['dev']['recall@5']:.3f} "
+            f"| {r['holdout']['recall@5']:.3f} |"
+        )
     lines.append("")
     return "\n".join(lines)
 
@@ -208,8 +270,12 @@ def main() -> None:
         for size, overlap in GRID:
             build(size, overlap, pages)
     results = [measure(size, overlap) for size, overlap in GRID]
-    RESULT_JSON.write_text(json.dumps({"corpus": stats, "results": results}, indent=2), encoding="utf-8")
-    report = render(stats, results)
+    page_words = {(p["source_document"], p["page_number"]): len(p["text"].split()) for p in pages}
+    small_to_big = [measure_small_to_big(s, o, k, page_words) for s, o, k in SMALL_TO_BIG]
+    RESULT_JSON.write_text(
+        json.dumps({"corpus": stats, "results": results, "small_to_big": small_to_big}, indent=2), encoding="utf-8"
+    )
+    report = render(stats, results, small_to_big)
     RESULT_MD.write_text(report, encoding="utf-8")
     print(report)
     print(f"wrote {RESULT_MD}")
