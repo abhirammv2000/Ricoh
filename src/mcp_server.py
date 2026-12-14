@@ -26,8 +26,9 @@ logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
 
 MAX_TOP_K = 10
 MAX_QUERY_CHARS = 500
-# a passage is capped so one huge chunk cannot flood the client's context
-MAX_PASSAGE_CHARS = 2000
+# a passage is capped so one huge chunk cannot flood the client's context. It was 2000, which cut 638 of the
+# 1,322 real chunks short (500 words is about 1,900 characters, the longest is 3,796). 4000 cuts none of them
+MAX_PASSAGE_CHARS = 4000
 
 mcp = MCPServer(
     "citera",
@@ -46,8 +47,9 @@ def search_docs(query: str, top_k: int = 5) -> list[dict[str, Any]]:
     """Find the documentation passages that best match a query.
 
     Vector search and BM25 are fused, then a reranker reorders them if one is enabled. Returns up to
-    `top_k` (1 to 10) passages, best first, each with its document, page number and text. A short phrase of
-    specific technical terms works better than a full sentence.
+    `top_k` (1 to 10) passages, best first, each with its document, page number, text and chunk id (the same
+    chunk can come back from two searches, and the id tells the caller so). A short phrase of specific
+    technical terms works better than a full sentence.
     """
     text = query.strip()
     if not text:
@@ -63,6 +65,7 @@ def search_docs(query: str, top_k: int = 5) -> list[dict[str, Any]]:
     return [
         {
             "rank": rank,
+            "id": str(chunk.get("id", "")),
             "document": chunk["source_document"],
             "page": chunk["page_number"],
             "text": chunk["text"][:MAX_PASSAGE_CHARS],

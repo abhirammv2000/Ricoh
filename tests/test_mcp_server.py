@@ -26,7 +26,7 @@ class FakeRetriever:
                     "id": "b",
                     "source_document": "Admin Guide.pdf",
                     "page_number": 40,
-                    "text": "x" * 5000,
+                    "text": "x" * 9000,
                     "rrf_score": 0.0164,
                 },
             ]
@@ -78,6 +78,7 @@ def test_search_returns_cited_passages_best_first(monkeypatch):
     assert [p["rank"] for p in passages] == [1, 2]
     assert passages[0] == {
         "rank": 1,
+        "id": "a",
         "document": "Install Guide.pdf",
         "page": 12,
         "text": "Run the installer.",
