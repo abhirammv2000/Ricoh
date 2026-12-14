@@ -240,6 +240,59 @@ is another reason the wider run matters.
 USE_TOOL_LOOP=true streamlit run app/main.py   # model runs its own searches
 ```
 
+### The tool loop as an MCP client
+
+`src/mcp_server.py` already served `search_docs` to outside MCP clients, but the
+tool loop called the retriever itself, with its own copy of the tool definition.
+With `TOOL_LOOP_VIA_MCP=true` (`src/mcp_search.py`) the loop starts that server
+over stdio, takes the tool definition from its tool list and sends every search
+through it. One server now serves the agent and any outside client, so a change to
+the tool reaches both.
+
+Wiring it up found a bug in the server. It cut every passage at 2,000 characters,
+but 638 of the 1,322 chunks are longer than that (the longest is 3,796), so an MCP
+client was getting half the corpus cut short. The cap is now 4,000, which cuts
+none of them.
+
+Checked against the real index, through the real server over stdio:
+
+| | Result |
+|---|---|
+| The 100 eval questions, MCP vs calling the retriever | identical chunk ids, documents, pages and full text, 100/100 |
+| Longest passage returned | 3,796 characters, uncut |
+| Median time per search | 324 ms over MCP, 260 ms direct, about 61 ms more |
+| Server start, then first search (loads the index in the child) | 19 s, then 32 s |
+
+The start-up cost is why there is one server per process, reused across
+questions, instead of one per question.
+
+Choices made on purpose:
+
+- **`top_k` is pinned to 5 by the client** and taken out of the schema the model
+  sees, so a search costs what the measured direct path costs.
+- **The server gets no model or caller keys.** It loads `.env` at start-up, so
+  they are set to empty strings rather than removed (a removed one would come back
+  from the file). A test checks this in a real child process.
+- **A refused query goes back to the model as text.** The server runs the input
+  screen on every query, which the direct path does not. A broken connection
+  raises instead of falling back to direct search, which would hide it.
+- **Off by default.** The production image doesn't install `mcp`.
+
+End to end, with a local model (Ollama `qwen2.5-coder:7b`, free, on CPU) running
+the loop on 4 dev questions each way, at most 2 searches:
+
+| | Direct | Through MCP |
+|---|---|---|
+| Questions where it searched | 4/4 | 4/4 |
+| Expected source reached | 3/4 | 3/4 |
+| Answers with citations | 4/4 | 4/4 |
+
+The model picked the same query both ways on 3 of 4 questions and changed one word
+on the fourth, likely because it now reads the server's tool description instead
+of the local one. This shows the MCP path works with a real model making real tool
+calls. It is not a quality measurement: n is 4, and the times (3 to 9 minutes a
+question on CPU) are the model, not MCP.
+
 ### Routing: escalate only what needs it
 
 The tool loop helps a handful of questions and costs 1.8x on all of them, so

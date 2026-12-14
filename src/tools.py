@@ -11,17 +11,21 @@ model, not that answers got better, so it stays off (USE_TOOL_LOOP) until a judg
 
 Searches are capped by MAX_TOOL_CALLS by taking the tool away, not by asking the model to stop. Every
 turn records a span through invoke_messages(), and evidence builds up across searches.
+
+With TOOL_LOOP_VIA_MCP on, the searches go through Citera's own MCP server (src/mcp_search.py) and the
+tool definition comes from that server's tool list, so the loop becomes one more MCP client of it.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Protocol
 
-from src.config import RETRIEVAL_FINAL_K, RETRIEVAL_TOP_K
-from src.instrumentation import invoke_messages
+from src.config import RETRIEVAL_FINAL_K, RETRIEVAL_TOP_K, TOOL_LOOP_VIA_MCP
+from src.instrumentation import invoke_messages, span
 from src.llm_factory import response_text
 from src.llm_factory import shared_llm as get_llm  # reused across requests
+from src.privacy import trace_query
 from src.retriever import get_retriever
 
 logger = logging.getLogger(__name__)
@@ -87,13 +91,47 @@ def search_docs(query: str) -> list[dict[str, Any]]:
     )
 
 
-def run_tool_loop(question: str, max_calls: int = MAX_TOOL_CALLS) -> dict[str, Any]:
+class Searcher(Protocol):
+    """Where the loop's searches go. search() returns (chunks, None), or ([], message) for a refused query."""
+
+    tool_spec: dict[str, Any]
+
+    def search(self, query: str) -> tuple[list[dict[str, Any]], str | None]: ...
+
+
+class DirectSearch:
+    """The retriever called in process, with the tool definition above."""
+
+    tool_spec = SEARCH_DOCS_TOOL
+
+    def search(self, query: str) -> tuple[list[dict[str, Any]], str | None]:
+        return search_docs(query), None
+
+
+def run_tool_loop(
+    question: str,
+    max_calls: int = MAX_TOOL_CALLS,
+    via_mcp: bool | None = None,
+    searcher: Searcher | None = None,
+) -> dict[str, Any]:
     """Let the model search until it can answer, up to max_calls.
 
-    Returns the answer, every chunk seen, the queries it chose and how many searches it used.
+    Searches go to the retriever directly, or through the MCP server when via_mcp (default
+    TOOL_LOOP_VIA_MCP) is on. A test can pass its own searcher. Returns the answer, every chunk seen, the
+    queries it chose and how many searches it used.
     """
+    if searcher is None:
+        use_mcp = TOOL_LOOP_VIA_MCP if via_mcp is None else via_mcp
+        if use_mcp:
+            from src.mcp_search import shared_search  # mcp is only installed for development
+
+            searcher = shared_search()
+        else:
+            searcher = DirectSearch()
+    transport = "mcp" if not isinstance(searcher, DirectSearch) else "direct"
+
     llm = get_llm()
-    bound = llm.bind_tools([SEARCH_DOCS_TOOL])
+    bound = llm.bind_tools([searcher.tool_spec])
 
     messages: list[Any] = [
         {"role": "system", "content": TOOL_SYSTEM_PROMPT.format(max_calls=max_calls)},
@@ -131,7 +169,14 @@ def run_tool_loop(question: str, max_calls: int = MAX_TOOL_CALLS) -> dict[str, A
             q = (call.get("args") or {}).get("query", "")
             queries.append(q)
             logger.info("tool search %d: %s", len(queries), q[:80])
-            chunks = search_docs(q) if q else []
+            chunks: list[dict[str, Any]] = []
+            refused: str | None = None
+            if q and transport == "direct":
+                chunks, refused = searcher.search(q)  # the retriever records its own span
+            elif q:
+                with span("mcp_search", query=trace_query(q)[:200]) as sp:
+                    chunks, refused = searcher.search(q)
+                    sp.set(passages=len(chunks), refused=refused is not None)
             for c in chunks:
                 cid = str(c.get("id") or f"{c.get('source_document')}#{c.get('page_number')}")
                 if cid not in seen_ids:
@@ -141,7 +186,7 @@ def run_tool_loop(question: str, max_calls: int = MAX_TOOL_CALLS) -> dict[str, A
                 {
                     "role": "tool",
                     "tool_call_id": call.get("id"),
-                    "content": _format_results(chunks),
+                    "content": f"The search was refused: {refused}" if refused else _format_results(chunks),
                 }
             )
 

@@ -143,6 +143,10 @@ USE_VERIFIER: bool = env_flag("USE_VERIFIER")
 # off until the judged run is done.
 USE_TOOL_LOOP: bool = env_flag("USE_TOOL_LOOP")
 
+# the tool loop searches through Citera's own MCP server (src/mcp_search.py) instead of calling the
+# retriever. Off because the production image doesn't install mcp.
+TOOL_LOOP_VIA_MCP: bool = env_flag("TOOL_LOOP_VIA_MCP")
+
 # runs the cheap path and only escalates to the tool loop when the synthesizer refuses (src/router.py).
 # Takes precedence over the flags above. Off because the gain was inside judge noise.
 USE_ROUTER: bool = env_flag("USE_ROUTER")
