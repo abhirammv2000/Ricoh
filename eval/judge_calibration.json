@@ -1,0 +1,22 @@
+{
+  "labelled": 30,
+  "threshold": 0.8,
+  "groundedness": {
+    "n": 30,
+    "raw_agreement": 0.933,
+    "chance_agreement": 0.767,
+    "cohens_kappa": 0.714,
+    "kappa_drop_if_one_item_flipped": 0.143,
+    "human_positive_rate": 0.833,
+    "judge_positive_rate": 0.9
+  },
+  "correctness": {
+    "n": 30,
+    "raw_agreement": 1.0,
+    "chance_agreement": 0.82,
+    "cohens_kappa": 1.0,
+    "kappa_drop_if_one_item_flipped": 0.185,
+    "human_positive_rate": 0.9,
+    "judge_positive_rate": 0.9
+  }
+}
