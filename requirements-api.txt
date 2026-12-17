@@ -3,6 +3,8 @@
 # requirements.txt, and CI builds the API image from this file and runs it, which is what shows it is enough.
 
 chromadb==0.6.3
+# chromadb 0.6.3 calls Tokenizer.enable_truncation, which tokenizers 1.0 removed
+tokenizers==0.23.1
 rank_bm25==0.2.2
 langgraph==0.2.74
 langchain-core>=0.3.34
