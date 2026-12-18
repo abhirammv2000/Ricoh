@@ -95,35 +95,20 @@ longer-lived setup, keep it in Secret Manager and use `--set-secrets` instead.
 To stream traces to LangSmith from the running service, add
 `--set-env-vars LANGSMITH_TRACING=true,LANGSMITH_API_KEY=...` as well.
 
-### The live demo
+### The Streamlit demo, until 2026-12-18
 
-https://citera-634289062173.us-central1.run.app runs this path on Gemini instead
-of Anthropic. Gemini is reached through its OpenAI-compatible endpoint, so the
-image also installs `requirements-providers.txt` (just `langchain-openai`).
-Without that package, every question failed on the Gemini path. The deploy:
-
-```bash
-gcloud builds submit --tag us-central1-docker.pkg.dev/PROJECT/demos/citera:TAG .
-gcloud run deploy citera --image us-central1-docker.pkg.dev/PROJECT/demos/citera:TAG \
-  --region us-central1 --allow-unauthenticated --port 8501 \
-  --cpu 1 --memory 1Gi --min-instances 0 --max-instances 1 \
-  --timeout 3600 --session-affinity --cpu-boost \
-  --set-env-vars LLM_PROVIDER=google,DEMO_MODE=true \
-  --set-secrets GEMINI_API_KEY=citera-gemini-key:latest
-```
-
-- **One instance**, because the rate limit lives in memory. With more instances, each would have its own limit.
-- **Session affinity and the one-hour timeout** keep Streamlit's websocket on one instance and open while a visitor reads.
-- **Spend cap:** the Gemini key's project uses prepaid credit with auto-reload off, so spend stops when the credit runs out.
+The public demo used to be this image on Gemini (`LLM_PROVIDER=google`, the key from Secret Manager, one instance,
+session affinity and a one-hour timeout for Streamlit's websocket). It was replaced by the API and a React page, below.
+The `citera` service now runs only a small nginx redirect to the new page, so links to
+https://citera-634289062173.us-central1.run.app keep working. The Streamlit image still installs
+`requirements-providers.txt`, so it can be run on Gemini locally.
 
 > **Heads up on cost.** With `DEMO_MODE` set, the Streamlit UI has one global
 > rate limit (`APP_RATE_LIMIT_RPS`, default 0.1 queries a second with a burst of
 > 10, in `app/guard.py`) and an optional shared password (`APP_PASSWORD`). The
 > limit lives in memory, so each instance has its own, and there is no daily
 > dollar cap in the UI (the FastAPI in `api/` has one, `DAILY_BUDGET_USD`). An
-> open URL can still spend money, so set a password or use prepaid credit with
-> auto-reload off, and take the service down when not in use with
-> `gcloud run services delete citera --region us-central1`.
+> open URL can still spend money, so set a password or use prepaid credit.
 
 ---
 
@@ -150,6 +135,62 @@ sidecar container on localhost, so nothing cost money. It was deleted afterwards
   model, and more than 3 instances.
 - Platform concurrency was set to 16, the same as `MAX_CONCURRENT_QUERIES`, so Cloud Run adds an instance before the app
   has to turn anyone away.
+
+---
+
+## The live demo: the API on Cloud Run and a React page on Vercel
+
+https://citera-theta.vercel.app, since 2026-12-18.
+
+```
+browser --> Vercel: web/ (React, TypeScript) and /api/ask, /api/ready (server-side, holds the key)
+                |
+                v  X-API-Key
+          Cloud Run: citera-api (Dockerfile.api, FastAPI) --> Gemini Flash
+```
+
+**The API.** `Dockerfile.api` also installs `requirements-providers.txt`, because Gemini is reached through its
+OpenAI-compatible endpoint. Both keys come from Secret Manager. `API_KEYS` holds one key, `web:<secret>`, for the Vercel
+route.
+
+```bash
+docker build -f Dockerfile.api -t us-central1-docker.pkg.dev/PROJECT/demos/citera-api:TAG .
+docker push us-central1-docker.pkg.dev/PROJECT/demos/citera-api:TAG
+gcloud run deploy citera-api --image us-central1-docker.pkg.dev/PROJECT/demos/citera-api:TAG \
+  --region us-central1 --allow-unauthenticated --port 8000 \
+  --cpu 1 --memory 1Gi --min-instances 0 --max-instances 1 --concurrency 16 --timeout 60 --cpu-boost \
+  --set-env-vars LLM_PROVIDER=google,RATE_LIMIT_RPS=0.1,RATE_LIMIT_BURST=10,DAILY_BUDGET_USD=1,MAX_CONCURRENT_QUERIES=4 \
+  --set-secrets GEMINI_API_KEY=citera-gemini-key:latest,API_KEYS=citera-api-keys:latest
+```
+
+- **Public, but not open.** `--allow-unauthenticated` lets Vercel reach it. Every route but `/health` and `/ready` needs
+  the key, so a direct call without it gets a 401.
+- **One instance**, because the rate limit and the daily budget live in memory. All visitors share the route's key, so
+  they share 6 questions a minute (bursts of 10) and $1 a day. The prepaid Gemini credit, with auto-reload off, is
+  the hard cap.
+- **The page uses `/query`, not `/query/stream`.** On Gemini the stream's last event reports a cost of $0, so streamed
+  answers would not count against the budget. Gemini's first token also arrives after about 10 s, close to the whole
+  answer, so streaming would not feel faster.
+
+**The page.** `web/` is a Vite app. `web/api/ask.ts` and `web/api/ready.ts` are Vercel functions that run
+`web/lib/proxy.ts`: it checks the question, adds the key, forwards to `/query` and passes back the status and
+`Retry-After`. `/api/ready` is called when the page loads, so a scaled-to-zero instance starts while the visitor
+types.
+
+```bash
+cd web
+vercel link --project citera
+vercel env add CITERA_API_URL production      # the Cloud Run URL
+vercel env add CITERA_API_KEY production --sensitive
+vercel deploy --prod
+```
+
+Run it locally against any API with `CITERA_API_URL=... CITERA_API_KEY=... npm run dev`. The dev server answers
+`/api/ask` with the same proxy code.
+
+**Checked on 2026-12-18:** `/ready` and `/query` on Cloud Run (a cited answer in 7.8 s for $0.0004, a 401 without the
+key, `/metrics` closed); through the page in Edge, a cited answer with page chips, cost and time, and an off-topic
+question declined; neither the key nor the API's URL is in the JavaScript sent to the browser.
 
 ---
 

@@ -38,3 +38,6 @@ Thumbs.db
 .ruff_cache/
 tests/
 finetune/
+
+# the React front end deploys to Vercel on its own
+web/
