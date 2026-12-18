@@ -32,3 +32,6 @@ evaluation_results.csv
 .idea/
 .DS_Store
 Thumbs.db
+
+# the React front end deploys to Vercel on its own
+web/

@@ -2,7 +2,9 @@
 
 Citera answers questions about RICOH ProcessDirector using 733 help documents. Every answer has page-level citations. When the documents don't contain the answer, it says so instead of guessing.
 
-**Live demo:** https://citera-634289062173.us-central1.run.app
+**Live demo:** https://citera-theta.vercel.app
+
+The page is React and TypeScript on Vercel ([web/](web/)). It calls the FastAPI service in [api/](api/) on Google Cloud Run through a server-side route that holds the API key, so the browser never sees it.
 
 The demo searches 46 of the 733 documents, so it stays small, and runs on `gemini-3.6-flash`. Try *What does the media matching feature do?* or *How do I create control rules for an inserter?* Questions outside those documents are refused. The scores below are for `claude-sonnet-4-6` over the full corpus, and in the provider comparison in [docs/EVALUATION.md](docs/EVALUATION.md) Gemini Flash scored correctness 0.953 against Sonnet's 0.993 on 20 questions, at 1/50th the cost per question. The service scales to zero, so the first visit after a quiet spell is slow while it starts.
 
@@ -56,7 +58,7 @@ question -> (rewrite if it is a follow-up) -> retrieve -> synthesize -> cited an
 - **Retrieve:** vector search (ChromaDB and MiniLM) and keyword search (BM25), merged with Reciprocal Rank Fusion. Vector search cannot match an exact token such as a message id or a property name, and keyword search cannot match a paraphrase. Each finds questions the other misses, so they are fused (measured in [docs/EVALUATION.md](docs/EVALUATION.md#hybrid-retrieval-and-the-fusion-method)). An optional cross-encoder reranker is available.
 - **Answer:** a LangGraph pipeline calls Claude, which must cite `[Document, Page]` for every claim. It answers in the language of the question.
 - **MCP:** `python -m src.mcp_server` serves `search_docs` and `index_info` read-only over stdio, so Claude Desktop or any MCP client can search the documentation with page citations. It never calls a language model. I checked it through a real MCP client over stdio against the real index (1,322 passages). With `TOOL_LOOP_VIA_MCP=true` the tool-calling agent becomes a client of this same server: it takes the tool definition from the server and sends each search over stdio. On all 100 eval questions that returns exactly what calling the retriever directly does, for about 60 ms more per search ([details](docs/EVALUATION.md#the-tool-loop-as-an-mcp-client)).
-- **UI:** a Streamlit dashboard that shows every step, the cost and the chunks used. Each request is traced to a JSONL file.
+- **UI:** the public page in `web/` (React, TypeScript, Vite) shows the answer with its citations as page chips, the cost and the time. A Streamlit dashboard in `app/` shows every step and the chunks used, for local debugging. Each request is traced to a JSONL file.
 
 ## Quick start
 
@@ -95,6 +97,6 @@ Run the tests with `pip install -r requirements-dev.txt` and `pytest`. They run 
 - An answer takes about 10 to 15 seconds, which is too slow for live phone support.
 - Declining is barely measured. The 100 generated questions are all answerable, and only 2 curated questions have no answer in the documents.
 - The judge is a Claude model. On 30 hand-labelled answers it agreed with a human on correctness 30 of 30 times and on groundedness 28 of 30 (Cohen's kappa 0.71). Both misses were answers the judge passed and the human failed, so its groundedness score runs a little generous ([docs/EVALUATION.md](docs/EVALUATION.md#checked-against-human-labels)).
-- The Streamlit page is a demo. The public one has no password and one global rate limit of 6 questions a minute (bursts of 10), and its hard spend cap is prepaid Gemini credit with auto-reload off. The limit lives in memory, so the service is held to one instance.
-- The API in `api/` is built to run as a service: keys, per-key limits, a deadline, a concurrency cap, a daily spend cap, a readiness check, metrics, and answers from retrieval alone when the model is down. It has been tested against a fake model provider and in its container. It has not served real users. It was deployed to Cloud Run once as a private test with a stub model and then deleted ([DEPLOYMENT.md](DEPLOYMENT.md#option-e-the-http-api-on-cloud-run-tested-once-privately-then-deleted)), which measured a 25 to 37 s cold start. Its rate limits, concurrency cap and budget are per process.
+- The public demo has no sign-in. Every visitor goes through the one key the Vercel route holds, so they share its limit of 6 questions a minute (bursts of 10) and a $1 daily budget. The hard spend cap is prepaid Gemini credit with auto-reload off. The limits live in memory, so the service is held to one instance.
+- The API in `api/` is built to run as a service: keys, per-key limits, a deadline, a concurrency cap, a daily spend cap, a readiness check, metrics, and answers from retrieval alone when the model is down. Since 2026-12-18 it serves the public demo on Cloud Run with Gemini Flash ([DEPLOYMENT.md](DEPLOYMENT.md#the-live-demo-the-api-on-cloud-run-and-a-react-page-on-vercel)). An earlier private test with a stub model measured a 25 to 37 s cold start ([Option E](DEPLOYMENT.md#option-e-the-http-api-on-cloud-run-tested-once-privately-then-deleted)), so the page wakes the service when it loads. On Gemini, `/query/stream` reports a cost of $0, so streamed answers are not counted against the daily budget. The demo uses `/query`, which counts them. Its rate limits, concurrency cap and budget are per process.
 - [DEPLOYMENT.md](DEPLOYMENT.md) lists what is still missing, and [docs/OPERATIONS.md](docs/OPERATIONS.md) says how the service behaves when things go wrong.

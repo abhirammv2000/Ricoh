@@ -1,0 +1,6 @@
+{
+  "functions": {
+    "api/ask.ts": { "maxDuration": 60 },
+    "api/ready.ts": { "maxDuration": 60 }
+  }
+}

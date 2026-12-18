@@ -21,6 +21,11 @@ WORKDIR /app
 COPY requirements-api.txt .
 RUN pip install --upgrade pip && pip install -r requirements-api.txt
 
+# langchain-openai is the client for OpenAI and for Gemini's OpenAI-compatible endpoint, so LLM_PROVIDER=google
+# works in this image. The public demo runs on Gemini.
+COPY requirements-providers.txt .
+RUN pip install -r requirements-providers.txt
+
 # The embedding model ships in the image. Chroma downloads it (79 MB) on first use otherwise, which would make the
 # first request slow and fail outright where there is no outbound access.
 RUN python -c "from chromadb.utils import embedding_functions as ef; ef.ONNXMiniLM_L6_V2()(['warm up'])"
