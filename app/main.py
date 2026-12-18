@@ -510,7 +510,8 @@ if DEMO_MODE:
         "The published evaluation metrics were measured on the **full "
         "733-document corpus**, this demo shows the system working, it does "
         "not reproduce the benchmark. Questions outside the subset will be "
-        "correctly refused.",
+        "correctly refused. Try: *What does the media matching feature do?* "
+        "or *How do I create control rules for an inserter?*",
         icon="ℹ",
     )
 

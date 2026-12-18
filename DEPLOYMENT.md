@@ -83,8 +83,9 @@ gcloud run deploy citera \
   --set-env-vars "ANTHROPIC_API_KEY=sk-ant-..."
 ```
 
-`gcloud` builds the Dockerfile with Cloud Build (the 223 MB corpus and the local
-index are left out by `.gitignore` / `.dockerignore`), pushes to Artifact
+`gcloud` builds the Dockerfile with Cloud Build (the 223 MB corpus, the local
+index, local virtualenvs and `.env` are left out of the upload by `.gcloudignore`,
+which mirrors `.dockerignore`), pushes to Artifact
 Registry, and deploys. Cloud Run injects `$PORT`, which the Dockerfile already
 binds. Scale-to-zero means you pay only per request, and a cold start is a few
 seconds because the embedding model is baked into the image.
@@ -94,7 +95,26 @@ longer-lived setup, keep it in Secret Manager and use `--set-secrets` instead.
 To stream traces to LangSmith from the running service, add
 `--set-env-vars LANGSMITH_TRACING=true,LANGSMITH_API_KEY=...` as well.
 
-No public demo is running, so there is no live link.
+### The live demo
+
+https://citera-634289062173.us-central1.run.app runs this path on Gemini instead
+of Anthropic. Gemini is reached through its OpenAI-compatible endpoint, so the
+image also installs `requirements-providers.txt` (just `langchain-openai`).
+Without that package, every question failed on the Gemini path. The deploy:
+
+```bash
+gcloud builds submit --tag us-central1-docker.pkg.dev/PROJECT/demos/citera:TAG .
+gcloud run deploy citera --image us-central1-docker.pkg.dev/PROJECT/demos/citera:TAG \
+  --region us-central1 --allow-unauthenticated --port 8501 \
+  --cpu 1 --memory 1Gi --min-instances 0 --max-instances 1 \
+  --timeout 3600 --session-affinity --cpu-boost \
+  --set-env-vars LLM_PROVIDER=google,DEMO_MODE=true \
+  --set-secrets GEMINI_API_KEY=citera-gemini-key:latest
+```
+
+- **One instance**, because the rate limit lives in memory. With more instances, each would have its own limit.
+- **Session affinity and the one-hour timeout** keep Streamlit's websocket on one instance and open while a visitor reads.
+- **Spend cap:** the Gemini key's project uses prepaid credit with auto-reload off, so spend stops when the credit runs out.
 
 > **Heads up on cost.** With `DEMO_MODE` set, the Streamlit UI has one global
 > rate limit (`APP_RATE_LIMIT_RPS`, default 0.1 queries a second with a burst of

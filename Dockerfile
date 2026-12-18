@@ -18,6 +18,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
+# langchain-openai is the client for OpenAI and for Gemini's OpenAI-compatible
+# endpoint, so LLM_PROVIDER=google works in this image (the hosted demo runs on Gemini)
+COPY requirements-providers.txt .
+RUN pip install -r requirements-providers.txt
+
 # Bake the ONNX MiniLM embedding model into the image.
 #
 # ChromaDB lazily downloads it (~79MB) on the FIRST embedding call, which in a
