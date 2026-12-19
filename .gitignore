@@ -1,53 +1,43 @@
-# ============================================================
-# Citera .gitignore
-# Purpose: Keep the repo clean of binaries, secrets, and
-#          OS/editor artefacts. Tuned for a Python 3.11 +
-#          ChromaDB + venv stack.
-# ============================================================
-
-# ---------- Python bytecode & caches ----------
+# Python bytecode and caches
 __pycache__/
 *.py[cod]
 *$py.class
 *.pyo
 
-# ---------- Virtual environment ----------
+# Virtual environment
 venv/
 .venv/
 .venv-ragas/
 env/
 
-# ---------- Distribution / packaging ----------
+# Distribution / packaging
 *.egg-info/
 dist/
 build/
 *.egg
 
-# ---------- IDE / editor ----------
+# Editors
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# ---------- Environment variables / secrets ----------
+# Secrets
 .env
 .env.*
-# ...but DO track the template (contains no real secrets).
+# the template has no real values, so it is tracked
 !.env.example
 
-# ---------- Data directory ----------
-# We DO NOT commit the ~300 MB of Ricoh PDFs (or any other
-# binary data placed here), but we keep the folder itself
-# via a tracked .gitkeep sentinel.
+# Data directory
+# the ~300 MB of Ricoh PDFs stay out of git. .gitkeep keeps the empty folder
 data/*
 !data/.gitkeep
 
-# Safety net: never commit the raw Ricoh PDF export folder if it is
-# dropped at the repo root instead of being moved into data/.
+# in case the PDF export folder is dropped at the repo root instead of data/
 RPD-en-US/
 
-# ---------- ChromaDB local storage ----------
+# ChromaDB local storage
 chroma_db/
 .chroma/
 
@@ -59,10 +49,10 @@ eval/indexes/
 # `python -m eval.ragas_export`. The committed evidence is eval/ragas_results.*.
 eval/ragas_input.jsonl
 
-# ---------- Jupyter notebook checkpoints ----------
+# Jupyter notebook checkpoints
 .ipynb_checkpoints/
 
-# ---------- OS junk ----------
+# OS files
 .DS_Store
 Thumbs.db
 desktop.ini
