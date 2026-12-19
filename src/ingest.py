@@ -213,19 +213,16 @@ def _create_sample_pdf(path: Path) -> None:
     sample_texts = [
         (
             "Page 1: Ricoh IM C3500 Overview. "
-            "The Ricoh IM C3500 is a versatile multifunction printer "
-            "designed for modern office environments. It supports high-speed "
-            "color printing at up to 35 pages per minute and offers advanced "
-            "scanning capabilities with optical character recognition. "
-            "This device integrates seamlessly with cloud-based document "
-            "management systems, allowing teams to collaborate efficiently. "
-            "Key features include a 10.1-inch Smart Operation Panel, "
-            "RICOH Always Current Technology for firmware updates, and "
-            "robust security protocols including user authentication "
-            "and data encryption. The IM C3500 is ideal for workgroups "
-            "of 5 to 20 users who require reliable, high-quality output. "
-            "Maintenance is simplified through Ricoh's proactive service "
-            "platform which monitors toner levels and device health remotely."
+            "The IM C3500 is a color multifunction printer for office "
+            "workgroups. It prints up to 35 pages per minute in color and "
+            "can scan to searchable PDF using OCR. Scans can be sent "
+            "straight to cloud document management systems. The control "
+            "panel is a 10.1-inch Smart Operation Panel, and firmware is "
+            "updated through RICOH Always Current Technology. Security "
+            "features include user authentication and data encryption. "
+            "The device is sized for groups of 5 to 20 users. Ricoh's "
+            "remote service platform reports toner levels and device "
+            "health, so service can be scheduled before a part fails."
         ),
         (
             "Page 2: Paper Handling and Tray Configuration. "
@@ -255,8 +252,8 @@ def _create_sample_pdf(path: Path) -> None:
             "verifying Ethernet cable connections and running the built-in "
             "network diagnostic from System Settings > Network > Diagnostics. "
             "For persistent issues, generate a diagnostic report via the "
-            "Service Program mode (SP mode) and share it with your Ricoh "
-            "service technician for expedited resolution."
+            "Service Program mode (SP mode) and send it to your Ricoh "
+            "service technician."
         ),
     ]
 
