@@ -112,7 +112,7 @@ def test_public_messages_never_contain_provider_text():
 
 
 def test_provider_overload_returns_503_with_retry_after_and_no_provider_text(monkeypatch):
-    async def overloaded(q):
+    async def overloaded(q, access=None):
         raise ProviderError(529)
 
     monkeypatch.setattr(apimod, "arun_agent", overloaded)
@@ -126,7 +126,7 @@ def test_provider_overload_returns_503_with_retry_after_and_no_provider_text(mon
 
 
 def test_an_unexpected_error_is_a_generic_500_with_a_request_id(monkeypatch):
-    async def broken(q):
+    async def broken(q, access=None):
         raise RuntimeError(f"database password is {SECRET}")
 
     monkeypatch.setattr(apimod, "arun_agent", broken)
@@ -140,7 +140,7 @@ def test_an_unexpected_error_is_a_generic_500_with_a_request_id(monkeypatch):
 def test_a_slow_answer_gets_a_504_at_the_deadline_and_the_call_is_cancelled(monkeypatch):
     state = {"cancelled": False}
 
-    async def slow(q):
+    async def slow(q, access=None):
         try:
             await asyncio.sleep(30)
         except asyncio.CancelledError:
@@ -156,7 +156,7 @@ def test_a_slow_answer_gets_a_504_at_the_deadline_and_the_call_is_cancelled(monk
 
 
 def test_a_failed_request_gives_its_slot_back(monkeypatch):
-    async def broken(q):
+    async def broken(q, access=None):
         raise ProviderError(529)
 
     monkeypatch.setattr(apimod, "arun_agent", broken)
@@ -169,7 +169,7 @@ def test_a_failed_request_gives_its_slot_back(monkeypatch):
 def test_when_full_extra_requests_get_a_fast_503_and_the_admitted_one_still_finishes(monkeypatch):
     started = {}
 
-    async def blocked(q):
+    async def blocked(q, access=None):
         started["flag"].set()
         await started["go"].wait()
         return "answer [a.pdf, Page 1]"
@@ -207,7 +207,7 @@ def test_when_full_extra_requests_get_a_fast_503_and_the_admitted_one_still_fini
 
 
 def test_every_response_has_a_request_id(monkeypatch):
-    async def fine(q):
+    async def fine(q, access=None):
         return "ok [a.pdf, Page 1]"
 
     monkeypatch.setattr(apimod, "arun_agent", fine)
@@ -235,7 +235,7 @@ def threaded_stream(monkeypatch):
 
 
 def test_a_stream_failure_is_an_error_event_without_provider_text(monkeypatch, threaded_stream):
-    def broken_stream(q, result):
+    def broken_stream(q, result, access=None):
         raise ProviderError(529)
         yield  # pragma: no cover
 
@@ -252,7 +252,7 @@ def test_a_stream_past_the_deadline_ends_with_a_timeout_event_and_stops_the_work
 
     stopped = threading.Event()
 
-    def slow_stream(q, result):
+    def slow_stream(q, result, access=None):
         try:
             yield "first "
             for _ in range(100):
@@ -291,7 +291,7 @@ def test_a_full_service_refuses_a_stream_before_it_starts(monkeypatch):
 
 
 def test_the_default_pipeline_streams_tokens_then_a_done_event_with_cost(monkeypatch):
-    async def fake_astream(q, result):
+    async def fake_astream(q, result, access=None):
         result.ttft_seconds = 0.05
         yield "hel"
         yield "lo"
@@ -307,7 +307,7 @@ def test_the_default_pipeline_streams_tokens_then_a_done_event_with_cost(monkeyp
 
 
 def test_the_default_pipeline_reports_a_provider_failure_as_a_public_error_event(monkeypatch):
-    async def broken(q, result):
+    async def broken(q, result, access=None):
         raise ProviderError(529)
         yield  # pragma: no cover
 
@@ -324,7 +324,7 @@ def test_the_default_pipeline_reports_a_provider_failure_as_a_public_error_event
 def test_the_default_pipeline_cancels_the_provider_stream_at_the_deadline(monkeypatch):
     state = {"cancelled": False}
 
-    async def slow(q, result):
+    async def slow(q, result, access=None):
         try:
             yield "first "
             await asyncio.sleep(30)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Protocol
 
+from src.access import AccessError, Principal, current_policy
 from src.config import RETRIEVAL_FINAL_K, RETRIEVAL_TOP_K, TOOL_LOOP_VIA_MCP
 from src.instrumentation import invoke_messages, span
 from src.llm_factory import response_text
@@ -84,10 +85,10 @@ def _format_results(chunks: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
-def search_docs(query: str) -> list[dict[str, Any]]:
+def search_docs(query: str, access: Principal | None = None) -> list[dict[str, Any]]:
     """One hybrid retrieval with the production settings, the same call the default pipeline makes."""
     return get_retriever().retrieve(
-        query, top_k=RETRIEVAL_TOP_K, final_k=RETRIEVAL_FINAL_K
+        query, top_k=RETRIEVAL_TOP_K, final_k=RETRIEVAL_FINAL_K, access=access
     )
 
 
@@ -104,8 +105,11 @@ class DirectSearch:
 
     tool_spec = SEARCH_DOCS_TOOL
 
+    def __init__(self, access: Principal | None = None) -> None:
+        self._access = access  # set by our code. The model only chooses the query
+
     def search(self, query: str) -> tuple[list[dict[str, Any]], str | None]:
-        return search_docs(query), None
+        return search_docs(query, self._access), None
 
 
 def run_tool_loop(
@@ -113,6 +117,7 @@ def run_tool_loop(
     max_calls: int = MAX_TOOL_CALLS,
     via_mcp: bool | None = None,
     searcher: Searcher | None = None,
+    access: Principal | None = None,
 ) -> dict[str, Any]:
     """Let the model search until it can answer, up to max_calls.
 
@@ -123,11 +128,14 @@ def run_tool_loop(
     if searcher is None:
         use_mcp = TOOL_LOOP_VIA_MCP if via_mcp is None else via_mcp
         if use_mcp:
+            if current_policy() is not None:
+                # one MCP session serves the whole process and has one identity, so it cannot search as each caller
+                raise AccessError("TOOL_LOOP_VIA_MCP cannot be used with an access policy")
             from src.mcp_search import shared_search  # mcp is only installed for development
 
             searcher = shared_search()
         else:
-            searcher = DirectSearch()
+            searcher = DirectSearch(access)
     transport = "mcp" if not isinstance(searcher, DirectSearch) else "direct"
 
     llm = get_llm()

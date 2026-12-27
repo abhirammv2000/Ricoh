@@ -34,6 +34,7 @@ for _quiet in ("src.ingest", "src.retriever", "chromadb", "httpx", "httpcore"):
 
 from app.guard import allow_query, password_ok, required_password
 from src import feedback
+from src.access import Principal
 from src.agent import StreamResult, stream_agent
 from src.conversation import Turn
 from src.guardrails import screen_input
@@ -43,6 +44,12 @@ from src.llm_factory import _DEFAULT_MODELS
 from src.retriever import HybridRetriever
 
 logger = logging.getLogger(__name__)
+
+# everyone who opens this page shares one identity. With an access policy set (src/access.py) it reads the documents
+# open to everyone, plus those of any groups named here
+UI_PRINCIPAL = Principal(
+    "ui", frozenset(g.strip() for g in os.getenv("APP_ACCESS_GROUPS", "").split(",") if g.strip())
+)
 
 # shown instead of an answer when the agent fails. A constant so the history builder can skip it
 ERROR_ANSWER = "Sorry, something went wrong while answering. Please try again."
@@ -561,7 +568,7 @@ if user_input := st.chat_input("Ask a Ricoh technical support question..."):
         try:
             with record_run(query=user_input) as rec:
                 answer = st.write_stream(
-                    stream_agent(user_input, result, history=history)
+                    stream_agent(user_input, result, history=history, access=UI_PRINCIPAL)
                 )
             state = dict(result.final_state or {})
             state["condensed_query"] = result.condensed_query

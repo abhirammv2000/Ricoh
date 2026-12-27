@@ -173,7 +173,7 @@ def test_a_broken_shared_session_is_replaced(monkeypatch):
 def test_the_flag_off_keeps_the_direct_path(monkeypatch):
     monkeypatch.setattr(tools, "TOOL_LOOP_VIA_MCP", False)
     monkeypatch.setattr(mcp_search, "shared_search", lambda: pytest.fail("MCP was used"))
-    monkeypatch.setattr(tools, "search_docs", lambda q: [])
+    monkeypatch.setattr(tools, "search_docs", lambda q, access=None: [])
     llm = ScriptedLLM([[_call("alpha")], "done"])
     monkeypatch.setattr(tools, "get_llm", lambda: llm)
 

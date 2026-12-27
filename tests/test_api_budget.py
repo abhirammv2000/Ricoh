@@ -75,7 +75,7 @@ def setup(monkeypatch):
 
 
 class FakeRetriever:
-    def retrieve(self, query, top_k, final_k):
+    def retrieve(self, query, top_k, final_k, access=None):
         return [{"source_document": "network_guide.pdf", "page_number": 3, "text": "Open Settings.", "rrf_score": 0.03}]
 
 
@@ -83,7 +83,7 @@ def costly_agent(monkeypatch, cost):
     """An agent whose answer costs `cost` dollars, recorded the way a real model call is."""
     calls = []
 
-    async def run(q):
+    async def run(q, access=None):
         calls.append(q)
         instrumentation._CURRENT.get().spans.append(Span(stage="synthesizer", model="m", cost_usd=cost))
         return "Choose Network [network_guide.pdf, Page 3]."
@@ -132,7 +132,7 @@ def test_a_budget_of_zero_never_blocks(monkeypatch):
 
 
 def test_a_failed_question_that_cost_something_still_counts_against_the_budget(monkeypatch):
-    async def fails_after_spending(q):
+    async def fails_after_spending(q, access=None):
         instrumentation._CURRENT.get().spans.append(Span(stage="synthesizer", model="m", cost_usd=3.0))
         raise RuntimeError("late failure")
 

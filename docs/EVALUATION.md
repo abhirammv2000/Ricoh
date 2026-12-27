@@ -605,6 +605,20 @@ The system runs on `claude-sonnet-4-6`. `src/llm_factory.py` also wires OpenAI a
 
 Correctness (0.941) lands inside Sonnet's noise floor and clearly ahead of `gpt-4o-mini` (0.779). Groundedness (0.906) is a real gap behind all three commercial models, and latency is 3-10x worse, unbatched single-GPU inference against provider-scale serving. Not a win against any of the three, but a small open-weight model trained on 348 examples closes most of the distance to Sonnet on correctness, which is the more interesting result than the model beating anything outright.
 
+### When the answer is not in the documents
+
+What the service does:
+
+1. If the search finds nothing the caller may read, it replies "Information unavailable in provided documents." without calling the model.
+2. If it finds passages, the model is told to reply with that same sentence when they do not hold the answer.
+3. An answer that neither cites a document nor says that sentence is withheld, and the caller gets an error.
+
+Step 1 is rare, because a search nearly always returns something. So most of the work is done by the model in step 2.
+
+**Could the search score decide instead?** That would be free and faster. `python -m eval.unanswerable_eval --scores-only` tries it on TechQA at 10,000 documents: 610 questions that have an answer and 300 its authors marked as having none. It does not work. The best match's score barely separates the two (AUC 0.56 for vectors and 0.54 for keywords, where 0.5 is a coin flip). A cut-off strict enough to refuse 90% of the questions with no answer would also refuse 84% to 88% of the ones that have one. The passages found for a question with no answer look just as relevant as the others.
+
+**How often does the model decline when it should?** Not measured yet. The harness is ready. It takes questions whose document was found, asks each once as it is and once with that document hidden, and adds questions marked as having no answer. Running it needs a model that is good enough to be worth measuring, which means a paid one: `python -m eval.unanswerable_eval --n 100 --provider google`.
+
 ### Measuring the guardrail instead of trusting it
 
 `src/guardrails.py` is an explicitly cheap, narrow regex screen at the API edge; the module's own docstring says the real defense is architectural (the synthesizer only answers from retrieved evidence). Until now that claim had 4 unit tests confirming the regex matches the patterns it was written for, and no measurement of how it holds up against anything else. `eval/redteam_guardrail.py` runs 40 adversarial prompts (`eval/redteam_prompts.json`) across four categories:

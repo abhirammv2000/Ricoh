@@ -237,7 +237,7 @@ async def _call(app, method, url, **kwargs):
 
 
 def test_a_line_logged_deep_in_the_agent_carries_the_request_id(monkeypatch, capture):
-    async def agent(q):
+    async def agent(q, access=None):
         logging.getLogger("src.somewhere.deep").warning("deep in the agent")
         await asyncio.sleep(0)
         await asyncio.to_thread(logging.getLogger("src.retriever").warning, "in a worker thread")
@@ -253,7 +253,7 @@ def test_a_line_logged_deep_in_the_agent_carries_the_request_id(monkeypatch, cap
 
 
 def test_two_requests_at_once_keep_their_own_ids(monkeypatch, capture):
-    async def agent(q):
+    async def agent(q, access=None):
         await asyncio.sleep(0.05)
         logging.getLogger("src.agent").warning("answering " + q)
         return "ok [a.pdf, Page 1]."
@@ -277,7 +277,7 @@ def test_two_requests_at_once_keep_their_own_ids(monkeypatch, capture):
 
 
 def test_the_id_does_not_leak_into_code_that_runs_after_the_request(monkeypatch):
-    async def agent(q):
+    async def agent(q, access=None):
         return "ok [a.pdf, Page 1]."
 
     monkeypatch.setattr(apimod, "arun_agent", agent)

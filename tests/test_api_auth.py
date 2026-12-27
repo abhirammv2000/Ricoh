@@ -33,7 +33,7 @@ def setup(monkeypatch):
     )
     calls = []
 
-    async def fine(q):
+    async def fine(q, access=None):
         calls.append(q)
         return "Choose Network [network_guide.pdf, Page 3]."
 
@@ -137,7 +137,7 @@ def test_a_wrong_key_is_refused_and_the_answer_does_not_say_what_was_wrong(setup
     r = ask(keyed_app(), key=KEY_A + "x")
     assert r.status_code == 401
     assert KEY_A not in r.text
-    assert r.json()["detail"] == "A valid API key is required."
+    assert r.json()["detail"] == "A valid API key or sign-in token is required."
     assert setup == []
 
 

@@ -94,7 +94,7 @@ def test_clean_evidence_formats_exactly_as_before():
 
 def test_the_prompt_the_model_receives_does_not_contain_the_injected_text(monkeypatch):
     class Retriever:
-        def retrieve(self, query, top_k, final_k):
+        def retrieve(self, query, top_k, final_k, access=None):
             return [POISONED, CLEAN]
 
     llm = FakeLLM("Choose Network [network_guide.pdf, Page 3].")

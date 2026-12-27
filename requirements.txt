@@ -23,3 +23,5 @@ uvicorn[standard]==0.52.1
 
 # Metrics for the API (/metrics, in the Prometheus text format).
 prometheus-client==0.26.0
+# Sign-in tokens for the API (api/identity.py).
+PyJWT[crypto]==2.15.1

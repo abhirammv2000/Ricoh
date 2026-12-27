@@ -1,0 +1,13 @@
+{
+  "models": {},
+  "score_threshold": {
+    "vector": {
+      "auc": 0.558,
+      "answerable_questions_lost_when_90pct_of_unanswerable_are_refused": 0.836
+    },
+    "keyword": {
+      "auc": 0.543,
+      "answerable_questions_lost_when_90pct_of_unanswerable_are_refused": 0.884
+    }
+  }
+}

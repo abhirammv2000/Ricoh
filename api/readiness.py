@@ -17,6 +17,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 
+from src.access import PolicyError, current_policy
 from src.index_manifest import IndexIntegrityError
 from src.llm_factory import missing_provider_settings
 
@@ -47,6 +48,11 @@ def compute_readiness(require_index_manifest: bool = True) -> Readiness:
     missing = missing_provider_settings()
     if missing:
         result.problems.append("the model provider is not configured: set " + ", ".join(missing))
+
+    try:
+        current_policy()
+    except PolicyError as exc:
+        result.problems.append(str(exc))
 
     try:
         from src.retriever import get_retriever

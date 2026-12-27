@@ -30,7 +30,7 @@ def setup(monkeypatch):
     )
     asked = []
 
-    async def fine(question):
+    async def fine(question, access=None):
         asked.append(question)
         return "Choose Network [network_guide.pdf, Page 3]."
 

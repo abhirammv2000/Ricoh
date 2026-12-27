@@ -15,3 +15,5 @@ numpy==2.2.2
 fastapi==0.141.1
 uvicorn[standard]==0.52.1
 prometheus-client==0.26.0
+# sign-in tokens (api/identity.py). The crypto extra is what checks RS256 and ES256 signatures
+PyJWT[crypto]==2.15.1

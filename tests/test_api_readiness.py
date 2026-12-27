@@ -80,7 +80,7 @@ def test_queries_are_refused_before_any_model_call_while_not_ready(monkeypatch):
     use(monkeypatch, not_ready())
     called = {"model": False}
 
-    async def must_not_run(q):
+    async def must_not_run(q, access=None):
         called["model"] = True
         return "unreachable"
 
@@ -97,7 +97,7 @@ def test_queries_are_refused_before_any_model_call_while_not_ready(monkeypatch):
 def test_a_ready_service_answers(monkeypatch):
     use(monkeypatch, ready())
 
-    async def fine(q):
+    async def fine(q, access=None):
         return "ok [a.pdf, Page 1]"
 
     monkeypatch.setattr(apimod, "arun_agent", fine)
@@ -109,7 +109,7 @@ def test_a_service_that_was_not_ready_recovers_without_a_restart(monkeypatch):
     results = [not_ready(), ready()]
     monkeypatch.setattr(apimod, "compute_readiness", lambda require_manifest=True: results.pop(0))
 
-    async def fine(q):
+    async def fine(q, access=None):
         return "ok [a.pdf, Page 1]"
 
     monkeypatch.setattr(apimod, "arun_agent", fine)

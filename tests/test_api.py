@@ -40,7 +40,7 @@ def test_health_ok():
     assert r.json() == {"status": "ok"}
 
 
-async def _fake_arun_agent(q: str) -> str:
+async def _fake_arun_agent(q: str, access=None) -> str:
     return "shut it down with stopaiw [a.pdf, Page 1]"
 
 
@@ -51,7 +51,7 @@ def test_query_returns_answer_and_trace(monkeypatch):
     # path ever fires, so this test cannot depend on real API access whichever
     # branch runs.
     monkeypatch.setattr(apimod, "arun_agent", _fake_arun_agent)
-    monkeypatch.setattr(apimod, "run_agent", lambda q: "shut it down with stopaiw [a.pdf, Page 1]")
+    monkeypatch.setattr(apimod, "run_agent", lambda q, access=None: "shut it down with stopaiw [a.pdf, Page 1]")
     r = client.post("/query", json={"query": "how do I shut it down?"})
     assert r.status_code == 200
     body = r.json()
@@ -65,11 +65,11 @@ def test_query_falls_back_to_sync_agent_when_async_unsupported(monkeypatch):
     # endpoint must catch exactly that and fall back to run_agent, not swallow
     # every RuntimeError, so this confirms the fallback branch actually works
     # end to end rather than assuming it from reading the code.
-    async def _raise(q: str) -> str:
+    async def _raise(q: str, access=None) -> str:
         raise apimod.AsyncNotSupportedError("planner is on")
 
     monkeypatch.setattr(apimod, "arun_agent", _raise)
-    monkeypatch.setattr(apimod, "run_agent", lambda q: "fell back [a.pdf, Page 1]")
+    monkeypatch.setattr(apimod, "run_agent", lambda q, access=None: "fell back [a.pdf, Page 1]")
     r = client.post("/query", json={"query": "how do I shut it down?"})
     assert r.status_code == 200
     assert "fell back" in r.json()["answer"]
@@ -90,7 +90,7 @@ def test_query_rejects_injection(monkeypatch):
     # The guardrail turns the request away with 400 before any LLM call runs.
     called = {"ran": False}
 
-    def should_not_run(q):
+    def should_not_run(q, access=None):
         called["ran"] = True
         return "unreachable"
 
@@ -113,7 +113,7 @@ def threaded_stream(monkeypatch):
 
 
 def test_stream_emits_tokens_then_done(monkeypatch, threaded_stream):
-    def fake_stream(q, result):
+    def fake_stream(q, result, access=None):
         result.ttft_seconds = 0.1
         yield "hel"
         yield "lo"
@@ -131,7 +131,7 @@ def test_rate_limit_returns_429_with_retry_after(monkeypatch):
     # Install a bucket of exactly one token, so the second request is throttled.
     api.state.limiter = TokenBucketLimiter(rate_per_sec=0.001, capacity=1)
     monkeypatch.setattr(apimod, "arun_agent", _fake_arun_agent)
-    monkeypatch.setattr(apimod, "run_agent", lambda q: "ok [a.pdf, Page 1]")
+    monkeypatch.setattr(apimod, "run_agent", lambda q, access=None: "ok [a.pdf, Page 1]")
 
     first = client.post("/query", json={"query": "how do I print a test page?"})
     assert first.status_code == 200

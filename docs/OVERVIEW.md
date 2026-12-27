@@ -106,7 +106,7 @@ Fixed, not just documented:
 | Language | Python 3.11+ (developed on 3.13) |
 | PDF Parsing | PyMuPDF 1.25.3 |
 | Vector Database | ChromaDB 0.6.3 (local, all-MiniLM-L6-v2) |
-| Keyword Search | rank_bm25 0.2.2 |
+| Keyword Search | BM25 (`src/bm25.py`, same scores as rank_bm25 0.2.2) |
 | Optional search backend | Azure AI Search (`requirements-azure.txt`) |
 | Agentic Framework | LangGraph 0.2.74 |
 | LLM | Claude Sonnet via langchain-anthropic 0.3.12 |
