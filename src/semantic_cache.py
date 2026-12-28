@@ -54,6 +54,7 @@ class CacheHit:
 class _Entry:
     vec: np.ndarray  # unit-normalized query embedding
     answer: str
+    scope: str
 
 
 class SemanticCache:
@@ -72,12 +73,16 @@ class SemanticCache:
         self._embed = embedder
         self._threshold = threshold
         self._max_entries = max_entries
-        self._entries: OrderedDict[str, _Entry] = OrderedDict()
+        self._entries: OrderedDict[tuple[str, str], _Entry] = OrderedDict()
         self._lock = threading.Lock()
 
-    def lookup(self, query: str) -> CacheHit | None:
-        """A hit for an identical or near-duplicate query, else None."""
-        key = _normalize(query)
+    def lookup(self, query: str, scope: str = "") -> CacheHit | None:
+        """A hit for an identical or near-duplicate query, else None.
+
+        Only entries stored under the same scope are looked at. With access control on, the scope stands for the
+        documents a caller may read (src/access.py), so an answer never reaches someone who could not have got it.
+        """
+        key = (scope, _normalize(query))
         with self._lock:
             exact = self._entries.get(key)
             if exact is not None:
@@ -90,6 +95,8 @@ class SemanticCache:
         with self._lock:
             best_key, best_sim = None, -1.0
             for k, entry in self._entries.items():
+                if entry.scope != scope:
+                    continue
                 sim = float(np.dot(qvec, entry.vec))
                 if sim > best_sim:
                     best_key, best_sim = k, sim
@@ -102,12 +109,12 @@ class SemanticCache:
                 )
         return None
 
-    def store(self, query: str, answer: str) -> None:
+    def store(self, query: str, answer: str, scope: str = "") -> None:
         """Store an answer for this query, dropping the oldest if the cache is full."""
-        key = _normalize(query)
+        key = (scope, _normalize(query))
         vec = _unit(self._embed(query))
         with self._lock:
-            self._entries[key] = _Entry(vec=vec, answer=answer)
+            self._entries[key] = _Entry(vec=vec, answer=answer, scope=scope)
             self._entries.move_to_end(key)
             while len(self._entries) > self._max_entries:
                 self._entries.popitem(last=False)

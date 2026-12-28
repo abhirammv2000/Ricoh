@@ -43,7 +43,7 @@ class FakeRetriever:
         self.fail = fail
         self.calls = 0
 
-    def retrieve(self, query, top_k, final_k):
+    def retrieve(self, query, top_k, final_k, access=None):
         self.calls += 1
         if self.fail:
             raise RuntimeError("index exploded")
@@ -63,7 +63,7 @@ def use_retriever(monkeypatch, retriever):
 
 
 def failing_agent(monkeypatch, status):
-    async def fail(q):
+    async def fail(q, access=None):
         raise ProviderError(status)
 
     monkeypatch.setattr(apimod, "arun_agent", fail)
@@ -104,7 +104,7 @@ def test_an_excerpt_is_short_and_has_its_whitespace_tidied(monkeypatch):
 
 
 def test_a_normal_response_has_exactly_the_fields_it_always_had(monkeypatch):
-    async def fine(q):
+    async def fine(q, access=None):
         return "Choose Network [network_guide.pdf, Page 3]."
 
     monkeypatch.setattr(apimod, "arun_agent", fine)
@@ -114,7 +114,7 @@ def test_a_normal_response_has_exactly_the_fields_it_always_had(monkeypatch):
 
 
 def test_a_slow_provider_that_hits_the_deadline_also_degrades(monkeypatch):
-    async def slow(q):
+    async def slow(q, access=None):
         await asyncio.sleep(30)
 
     monkeypatch.setattr(apimod, "arun_agent", slow)
@@ -171,7 +171,7 @@ def test_a_full_service_is_still_a_503_and_does_not_start_retrieval(monkeypatch)
 
 
 def test_a_stream_degrades_with_the_passages_in_its_error_event(monkeypatch):
-    async def broken(q, result):
+    async def broken(q, result, access=None):
         raise ProviderError(529)
         yield  # pragma: no cover
 

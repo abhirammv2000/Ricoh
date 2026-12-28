@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
+from src.access import PolicyError
+
 
 @dataclass(frozen=True)
 class PublicError:
@@ -53,6 +55,9 @@ INTERNAL = PublicError(500, "internal_error", "Something went wrong.")
 
 def classify_error(exc: BaseException) -> PublicError:
     """Map any exception from the agent to the error the caller sees."""
+    if isinstance(exc, PolicyError):
+        # nobody can be told what they may read until the access policy is fixed
+        return NOT_READY
     if isinstance(exc, ApiError):
         return exc.error
     if isinstance(exc, AnswerContractError):

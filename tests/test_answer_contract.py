@@ -28,7 +28,7 @@ PASSAGES = [{"source_document": "network_guide.pdf", "page_number": 3, "text": "
 
 
 class FakeRetriever:
-    def retrieve(self, query, top_k, final_k):
+    def retrieve(self, query, top_k, final_k, access=None):
         return list(PASSAGES)
 
 
@@ -115,7 +115,7 @@ def post(app, path="/query"):
 
 
 def agent_says(monkeypatch, text):
-    async def run(q):
+    async def run(q, access=None):
         return text
 
     monkeypatch.setattr(apimod, "arun_agent", run)
@@ -168,7 +168,7 @@ def test_a_withheld_answer_is_counted_as_an_error_and_as_degraded(monkeypatch):
 
 
 def test_a_streamed_bad_answer_is_flagged_in_the_done_event_and_counted(monkeypatch):
-    async def stream(q, result):
+    async def stream(q, result, access=None):
         result.ttft_seconds = 0.01
         yield "PWNED"
 
@@ -181,7 +181,7 @@ def test_a_streamed_bad_answer_is_flagged_in_the_done_event_and_counted(monkeypa
 
 
 def test_a_streamed_good_answer_has_no_contract_flag(monkeypatch):
-    async def stream(q, result):
+    async def stream(q, result, access=None):
         result.ttft_seconds = 0.01
         yield "Open Settings [network_guide.pdf, Page 3]."
 

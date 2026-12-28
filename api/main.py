@@ -42,11 +42,13 @@ from api.auth import ANONYMOUS, Authenticator, parse_keys
 from api.body_limit import BodyLimitMiddleware
 from api.budget import BUDGET_EXCEEDED, DailyBudget
 from api.errors import NOT_READY, OVERLOADED, TIMEOUT, AnswerContractError, ApiError, PublicError, classify_error
+from api.identity import TokenVerifier
 from api.limits import ConcurrencyGate, Lease
 from api.logging_config import configure_logging, request_id_var
 from api.metrics import Metrics, MetricsMiddleware
 from api.readiness import Readiness, compute_readiness, needs_recheck
 from api.settings import Settings, SettingsError
+from src.access import PolicyError, Principal, current_policy
 from src.agent import (
     PROMPT_VERSION,
     AsyncNotSupportedError,
@@ -172,6 +174,11 @@ def _screen(query: str) -> None:
         raise HTTPException(status_code=400, detail=verdict.reason)
 
 
+def _principal(request: Request) -> Principal:
+    """Who is asking, as authentication established it. Nothing in the question can change it."""
+    return getattr(request.state, "client", ANONYMOUS).principal
+
+
 def _request_id(request: Request) -> str:
     return getattr(request.state, "request_id", "")
 
@@ -229,17 +236,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         keys = parse_keys(settings.api_keys)
     except ValueError as exc:
         raise SettingsError(f"API_KEYS is not valid: {exc}") from None
-    if not keys and not settings.auth_disabled:
+    tokens = None
+    if settings.jwt_enabled:
+        tokens = TokenVerifier(
+            settings.jwt_issuer, settings.jwt_audience, settings.jwt_jwks_url, settings.jwt_groups_claim
+        )
+    if not keys and tokens is None and not settings.auth_disabled:
         raise SettingsError(
             "API_KEYS is not set. Set it to one or more keys, or set API_AUTH_DISABLED=true to run "
             "with no authentication (for a laptop only)."
         )
-    authenticate = Authenticator(keys, enabled=not settings.auth_disabled)
+    authenticate = Authenticator(keys, enabled=not settings.auth_disabled, tokens=tokens)
     app.state.authenticate = authenticate
     budget = DailyBudget(settings.daily_budget_usd)
     app.state.budget = budget
     if settings.auth_disabled:
         log.warning("API_AUTH_DISABLED is set: anyone who can reach this service can use it")
+    policy = current_policy()  # a policy that is not valid stops the service from starting
+    log.info(
+        "document access: %s",
+        f"policy {policy.version}, {len(policy.rules)} rules" if policy else "off, every caller reads every document",
+    )
     log.info(
         "auth %s (%d keys), daily budget %s, request timeout %.0f s, %d concurrent",
         "off" if settings.auth_disabled else "on", len(keys),
@@ -285,10 +302,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.error("not ready: %s", "; ".join(readiness.problems))
             return readiness
 
+    def policy_problem() -> str | None:
+        """What is wrong with the access policy now, if anything. The rest of readiness is cached once it is good,
+        but the policy file can change while the service runs."""
+        try:
+            current_policy()
+        except PolicyError as exc:
+            log.error("not ready: %s", exc)
+            return str(exc)
+        return None
+
     async def require_ready() -> None:
         """Refuse a question while the index is not fit to answer from, instead of calling the model with no
         evidence and returning a confident refusal."""
-        if not (await refresh_readiness()).ready:
+        if not (await refresh_readiness()).ready or policy_problem():
             raise ApiError(NOT_READY)
 
     def finish_run(rec: Any, outcome: str) -> None:
@@ -308,14 +335,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "pipeline": "+".join(["retrieve", "synthesize"] + flags),
         }
 
-    async def degraded_sources(query: str) -> list[dict[str, Any]]:
+    async def degraded_sources(query: str, access: Principal) -> list[dict[str, Any]]:
         """The passages retrieval finds for a question, for when the model cannot be reached. Retrieval does
         not depend on the model, so it still works. Empty if it fails or finds nothing."""
         try:
             from src.agent import get_retriever
 
             found = await asyncio.wait_for(
-                asyncio.to_thread(get_retriever().retrieve, query, top_k=RETRIEVAL_TOP_K, final_k=RETRIEVAL_FINAL_K),
+                asyncio.to_thread(
+                    get_retriever().retrieve, query, top_k=RETRIEVAL_TOP_K, final_k=RETRIEVAL_FINAL_K, access=access
+                ),
                 timeout=5.0,
             )
         except Exception:
@@ -349,7 +378,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ready() -> JSONResponse:
         """Can this instance give a correct answer. 503 with the reasons when it cannot."""
         readiness = await refresh_readiness()
-        if readiness.ready:
+        problem = policy_problem() if readiness.ready else None
+        if readiness.ready and not problem:
             return JSONResponse(
                 {
                     "status": "ready",
@@ -359,7 +389,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
             )
         return JSONResponse(
-            {"status": "not_ready", "problems": readiness.problems},
+            {"status": "not_ready", "problems": [problem] if problem else readiness.problems},
             status_code=503,
             headers={"Retry-After": str(NOT_READY.retry_after)},
         )
@@ -385,6 +415,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await require_ready()
         lease = await take_slot(request)
         started = time.perf_counter()
+        access = _principal(request)
         try:
             with record_run(query=req.query) as rec:
                 rec.meta.update(run_meta())
@@ -393,9 +424,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         raise ApiError(BUDGET_EXCEEDED)
                     async with asyncio.timeout(settings.request_timeout_seconds):
                         try:
-                            answer = await arun_agent(req.query)
+                            answer = await arun_agent(req.query, access=access)
                         except AsyncNotSupportedError:
-                            answer = await asyncio.to_thread(run_agent, req.query)
+                            answer = await asyncio.to_thread(run_agent, req.query, access=access)
                     if not follows_answer_contract(answer):
                         # logged by length only, since the text may be what an injected instruction asked for
                         log.error(
@@ -411,7 +442,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         _request_id(request), public.code, type(exc).__name__, exc,
                     )
                     if settings.fallback_to_retrieval and public.code in _DEGRADABLE_CODES:
-                        sources = await degraded_sources(req.query)
+                        sources = await degraded_sources(req.query, access)
                         if sources:
                             # the caller still gets the evidence and is told it is degraded. No error is raised,
                             # so the outage is counted here (a raised error is counted by its own handler)
@@ -438,7 +469,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             latency_seconds=round(time.perf_counter() - started, 3),
         )
 
-    async def async_events(query: str, request_id: str, lease: Lease):
+    async def async_events(query: str, request_id: str, lease: Lease, access: Principal):
         """The stream for the default pipeline. It runs in the task that serves the response, so when the
         client goes away that task is cancelled, the cancel reaches the provider's HTTP stream, and the
         provider stops generating."""
@@ -453,7 +484,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         if budget.exceeded:
                             raise ApiError(BUDGET_EXCEEDED)
                         async with asyncio.timeout(settings.request_timeout_seconds):
-                            async for text in astream_agent(query, result):
+                            async for text in astream_agent(query, result, access=access):
                                 parts.append(text)
                                 yield _sse({"token": text})
                     except Exception as exc:
@@ -466,7 +497,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         payload = {"error": public.message, "code": public.code, "request_id": request_id}
                         sources = []
                         if settings.fallback_to_retrieval and public.code in _DEGRADABLE_CODES:
-                            sources = await degraded_sources(query)
+                            sources = await degraded_sources(query, access)
                         if sources:
                             payload.update(degraded=True, sources=sources)
                         outcome = "degraded" if sources else "error"
@@ -511,12 +542,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await require_ready()
         lease = await take_slot(request)
         request_id = _request_id(request)
+        access = _principal(request)
         if not async_pipeline_supported() and budget.exceeded:
             lease.release()
             raise ApiError(BUDGET_EXCEEDED)
         if async_pipeline_supported():
             return _LeasedStreamingResponse(
-                async_events(req.query, request_id, lease), lease, media_type="text/event-stream"
+                async_events(req.query, request_id, lease, access), lease, media_type="text/event-stream"
             )
         loop = asyncio.get_running_loop()
         channel: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
@@ -533,7 +565,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 with record_run(query=req.query) as rec:
                     rec.meta.update(run_meta())
-                    chunks = stream_agent(req.query, result)
+                    chunks = stream_agent(req.query, result, access=access)
                     try:
                         for chunk in chunks:
                             if stop.is_set():
@@ -603,10 +635,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def _warm_up() -> None:
-    """Load the embedding model and touch the index with one real retrieval."""
+    """Load the embedding model and the vectors before the first question needs them."""
     from src.agent import get_retriever
 
-    get_retriever().retrieve("warm up", top_k=1, final_k=1)
+    get_retriever().warm_up()
 
 
 def _sse(payload: dict) -> str:

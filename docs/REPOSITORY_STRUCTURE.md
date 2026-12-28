@@ -14,6 +14,8 @@ Ricoh/
 │   ├── ingest.py                # PDF parsing + chunking pipeline
 │   ├── index_sync.py            # Incremental index update into a new folder
 │   ├── retriever.py             # Hybrid retrieval (ChromaDB + BM25 + RRF + optional reranker)
+│   ├── bm25.py                  # Keyword index, same scores as rank_bm25 and fast at 10,000 documents
+│   ├── access.py                # Who may read which document
 │   ├── azure_retriever.py       # Optional Azure AI Search backend (keyword, vector, hybrid, semantic)
 │   ├── llm_factory.py           # LLM provider abstraction
 │   ├── agent.py                 # LangGraph agentic state machine
@@ -52,6 +54,10 @@ Ricoh/
 │   ├── feedback_candidates.py   # Turns thumbs-down feedback into eval candidates to label
 │   ├── redteam_guardrail.py     # Measures the prompt-injection screen, not just unit-tests it
 │   ├── redteam_prompts.json     # 40 adversarial + benign prompts, 4 categories
+│   ├── scale_corpus.py          # Builds the 10,000-document corpus
+│   ├── scale_eval.py            # Recall, speed and leaks at 10,000 documents
+│   ├── rerank_eval.py           # Whether the reranker helps at 10,000 documents
+│   ├── unanswerable_eval.py     # What happens when the answer is not in the documents
 │   └── verify_unanswerable.py   # Audits the "refuse" labels against the full corpus
 ├── finetune/                     # QLoRA distillation of the synthesizer, self-hosted, see finetune/README.md
 │   ├── data/                     # Leakage-safe training set + the docs it's drawn from

@@ -29,9 +29,9 @@ TRACE_PATH: Path = Path(os.getenv("TRACE_DIR") or PROJECT_ROOT / "traces") / "tr
 TRACE_MAX_BYTES: int = int(os.getenv("TRACE_MAX_BYTES", str(50 * 1024 * 1024)))
 
 
-# prices in USD per million tokens, as of 2026-08-01. It's a fixed table so two eval runs stay
-# comparable, update it by hand. Cache reads cost about 0.1x the input price and cache writes
-# about 1.25x.
+# prices in USD per million tokens, as of 2026-08-01 (gemini-3.6-flash 2026-12-27). It's a fixed
+# table so two eval runs stay comparable, update it by hand. Cache reads cost about 0.1x the input
+# price and cache writes about 1.25x.
 @dataclass(frozen=True)
 class ModelPrice:
     input_per_mtok: float
@@ -59,7 +59,8 @@ PRICING: dict[str, ModelPrice] = {
     # first, so "gpt-4o-mini" wins over "gpt-4o"
     "gpt-4o-mini": ModelPrice(0.15, 0.60),
     "gpt-4o": ModelPrice(2.50, 10.0),
-    "gemini-3.6-flash": ModelPrice(0.10, 0.40),
+    # the price from 2027-01-01. Until then Google charges half of it, so the daily budget errs on the safe side
+    "gemini-3.6-flash": ModelPrice(1.50, 7.50),
     "gemini-2.0-flash": ModelPrice(0.10, 0.40),
     "gemini-1.5-flash": ModelPrice(0.075, 0.30),
 }
@@ -284,21 +285,32 @@ def _price(model: str) -> ModelPrice | None:
     return None
 
 
+def _token_counts(usage: dict[str, Any]) -> dict[str, int]:
+    """The billed tokens of one call. Gemini's OpenAI-compatible endpoint leaves its thinking tokens out of the output
+    count and shows them only in the total, but bills them as output, so what the total has left over goes there."""
+    details = usage.get("input_token_details") or {}
+    tokens_in, tokens_out = int(usage.get("input_tokens", 0) or 0), int(usage.get("output_tokens", 0) or 0)
+    cache_read, cache_write = int(details.get("cache_read", 0) or 0), int(details.get("cache_creation", 0) or 0)
+    unreported = int(usage.get("total_tokens", 0) or 0) - tokens_in - tokens_out - cache_read - cache_write
+    return {
+        "input_tokens": tokens_in,
+        "output_tokens": tokens_out + max(0, unreported),
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+    }
+
+
 def _cost(model: str, usage: dict[str, Any]) -> float:
     p = _price(model)
     if p is None:
         return 0.0  # unknown model, keep the tokens but don't guess a price
-    details = usage.get("input_token_details") or {}
-    cache_read = int(details.get("cache_read", 0) or 0)
-    cache_write = int(details.get("cache_creation", 0) or 0)
+    tokens = _token_counts(usage)
     # langchain's input_tokens leaves out the cached part, so it isn't counted twice
-    plain_in = int(usage.get("input_tokens", 0) or 0)
-    out = int(usage.get("output_tokens", 0) or 0)
     return (
-        plain_in * p.input_per_mtok
-        + cache_read * p.cache_read_per_mtok
-        + cache_write * p.cache_write_per_mtok
-        + out * p.output_per_mtok
+        tokens["input_tokens"] * p.input_per_mtok
+        + tokens["cache_read_tokens"] * p.cache_read_per_mtok
+        + tokens["cache_write_tokens"] * p.cache_write_per_mtok
+        + tokens["output_tokens"] * p.output_per_mtok
     ) / 1_000_000
 
 
@@ -329,15 +341,11 @@ def invoke_messages(llm: Any, messages: Any, stage: str) -> Any:
 
     if rec is not None:
         usage = getattr(response, "usage_metadata", None) or {}
-        details = usage.get("input_token_details") or {}
         rec.spans.append(
             Span(
                 stage=stage,
                 model=str(model),
-                input_tokens=int(usage.get("input_tokens", 0) or 0),
-                output_tokens=int(usage.get("output_tokens", 0) or 0),
-                cache_read_tokens=int(details.get("cache_read", 0) or 0),
-                cache_write_tokens=int(details.get("cache_creation", 0) or 0),
+                **_token_counts(usage),
                 latency_seconds=round(elapsed, 3),
                 cost_usd=round(_cost(str(model), usage), 6),
             )
@@ -369,15 +377,11 @@ def invoke(llm: Any, prompt: str, stage: str) -> str:
 
     if rec is not None:
         usage = getattr(response, "usage_metadata", None) or {}
-        details = usage.get("input_token_details") or {}
         rec.spans.append(
             Span(
                 stage=stage,
                 model=str(model),
-                input_tokens=int(usage.get("input_tokens", 0) or 0),
-                output_tokens=int(usage.get("output_tokens", 0) or 0),
-                cache_read_tokens=int(details.get("cache_read", 0) or 0),
-                cache_write_tokens=int(details.get("cache_creation", 0) or 0),
+                **_token_counts(usage),
                 latency_seconds=round(elapsed, 3),
                 cost_usd=round(_cost(str(model), usage), 6),
             )
@@ -409,15 +413,11 @@ async def ainvoke(llm: Any, prompt: str, stage: str) -> str:
 
     if rec is not None:
         usage = getattr(response, "usage_metadata", None) or {}
-        details = usage.get("input_token_details") or {}
         rec.spans.append(
             Span(
                 stage=stage,
                 model=str(model),
-                input_tokens=int(usage.get("input_tokens", 0) or 0),
-                output_tokens=int(usage.get("output_tokens", 0) or 0),
-                cache_read_tokens=int(details.get("cache_read", 0) or 0),
-                cache_write_tokens=int(details.get("cache_creation", 0) or 0),
+                **_token_counts(usage),
                 latency_seconds=round(elapsed, 3),
                 cost_usd=round(_cost(str(model), usage), 6),
             )
@@ -455,15 +455,11 @@ async def astream(llm: Any, prompt: str, stage: str):
 
     if rec is not None:
         usage = getattr(merged, "usage_metadata", None) or {}
-        details = usage.get("input_token_details") or {}
         rec.spans.append(
             Span(
                 stage=stage,
                 model=str(model),
-                input_tokens=int(usage.get("input_tokens", 0) or 0),
-                output_tokens=int(usage.get("output_tokens", 0) or 0),
-                cache_read_tokens=int(details.get("cache_read", 0) or 0),
-                cache_write_tokens=int(details.get("cache_creation", 0) or 0),
+                **_token_counts(usage),
                 latency_seconds=round(time.perf_counter() - started, 3),
                 cost_usd=round(_cost(str(model), usage), 6),
             )

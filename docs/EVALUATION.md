@@ -588,10 +588,12 @@ The system runs on `claude-sonnet-4-6`. `src/llm_factory.py` also wires OpenAI a
 | model | cost/query | latency | out tokens | groundedness | correctness | behaviour |
 |---|---|---|---|---|---|---|
 | claude-sonnet-4-6 | $0.0151 | 9.9s | 476 | 0.980 | 0.993 | 1.00 |
-| gemini-3.6-flash | $0.0003 | 5.2s | 240 | 0.998 | 0.953 | 1.00 |
+| gemini-3.6-flash | wrong, see below | 5.2s | 240 | 0.998 | 0.953 | 1.00 |
 | gpt-4o-mini | $0.0005 | 2.6s | 146 | 0.962 | 0.779 | 0.90 |
 
-**Gemini Flash is a real cost lever; GPT-4o-mini is not.** Gemini holds groundedness (actually higher) and lands correctness 0.953 vs 0.993, a 0.04 gap inside the judge's ~0.10 noise floor, at **1/50th the cost per query** and roughly 2x faster. GPT-4o-mini drops correctness by 0.21, well outside noise, and refuses two questions it should have answered. So "swap to a cheap model" is not one decision, it depends which cheap model: on this task Gemini Flash would be a defensible production choice, `gpt-4o-mini` would be a downgrade. The Anthropic judge is held constant precisely so this comparison is not itself provider-biased.
+**Correction, 2026-12-27: the Gemini cost above is wrong.** I had reported it as 1/50th of Sonnet's. The price in my table was wrong, and Gemini's thinking tokens, which are billed as output, were not counted because the endpoint reports them only in the total. Both are fixed in `src/instrumentation.py`. The thinking tokens of this run were not recorded, so its true cost cannot be worked out. In a later run on other questions, Gemini averaged 3,172 tokens in and 1,101 out per call, which is $0.0065 at the price until the end of 2026 and $0.013 from 2027. That is close to Sonnet's $0.015, so I no longer claim a large saving.
+
+**Gemini Flash holds up on quality; GPT-4o-mini does not.** Gemini holds groundedness (actually higher) and lands correctness 0.953 vs 0.993, a 0.04 gap inside the judge's ~0.10 noise floor, and is roughly 2x faster. GPT-4o-mini drops correctness by 0.21, well outside noise, and refuses two questions it should have answered. So "swap to a cheap model" is not one decision, it depends which cheap model: on this task Gemini Flash would be a defensible production choice, `gpt-4o-mini` would be a downgrade. The Anthropic judge is held constant precisely so this comparison is not itself provider-biased.
 
 ### A fine-tuned, self-hosted fourth option
 
@@ -604,6 +606,35 @@ The system runs on `claude-sonnet-4-6`. `src/llm_factory.py` also wires OpenAI a
 \* Self-hosted serving is billed as GPU-hours on a metered instance, not per-token, so $0 is not a claim of being free, it's a different cost model that this column can't represent. See [`finetune/README.md`](../finetune/README.md) for the actual cost (~$12) and how the training data was built with zero overlap with this benchmark, by document, not just by question.
 
 Correctness (0.941) lands inside Sonnet's noise floor and clearly ahead of `gpt-4o-mini` (0.779). Groundedness (0.906) is a real gap behind all three commercial models, and latency is 3-10x worse, unbatched single-GPU inference against provider-scale serving. Not a win against any of the three, but a small open-weight model trained on 348 examples closes most of the distance to Sonnet on correctness, which is the more interesting result than the model beating anything outright.
+
+### When the answer is not in the documents
+
+What the service does:
+
+1. If the search finds nothing the caller may read, it replies "Information unavailable in provided documents." without calling the model.
+2. If it finds passages, the model is told to reply with that same sentence when they do not hold the answer.
+3. An answer that neither cites a document nor says that sentence is withheld, and the caller gets an error.
+
+Step 1 is rare, because a search nearly always returns something. So most of the work is done by the model in step 2.
+
+**Could the search score decide instead?** That would be free and faster. `python -m eval.unanswerable_eval --scores-only` tries it on TechQA at 10,000 documents: 610 questions that have an answer and 300 its authors marked as having none. It does not work. The best match's score barely separates the two (AUC 0.56 for vectors and 0.54 for keywords, where 0.5 is a coin flip). A cut-off strict enough to refuse 90% of the questions with no answer would also refuse 84% to 88% of the ones that have one. The passages found for a question with no answer look just as relevant as the others.
+
+**How often does the model decline when it should?** I asked `gemini-3.6-flash`, the model the demo runs on, 77 TechQA questions at 10,000 documents. It was meant to be 150, and the run stopped at its spending limit. The first two rows are the same 26 questions, so the only difference between them is whether the document was there.
+
+| Questions | Declined | Answered |
+|---|---|---|
+| Its document was found | 4 of 26 | 22 |
+| Its document was hidden, the other 9,999 were not | 24 of 26 (95% interval 76% to 98%) | 2 |
+| Marked by the TechQA authors as having no answer | 17 of 25 (48% to 83%) | 8 |
+
+I read the ten answers given without a known document and compared their main claims with the notes they cite:
+
+- **I found no invented facts.** The main claims were in the notes they cite, apart from one answer that mixes up two causes its note lists separately.
+- **Both answers in the second row are right.** Another note in the index describes the same fix, and the answers match the reference.
+- **Some of the eight in the third row are good answers too.** One cites a note whose title is the question. The dataset's label says that its authors did not find an answer, and not that there is none.
+- **Two of the eight are poor.** They take notes about a related problem and offer them as the answer. One asks for a new licence code for a new computer and gets steps meant for add-on modules. That is also the answer that mixes up the causes. The other asks how to trace lost messages, and half of the steps are for one IBM component the question does not mention. This is the failure to watch for, because every sentence is cited and the citation check passes.
+
+It also declined 4 of 26 questions whose document it had been shown, so it errs in both directions. The sample is small, and I did the reading, not a second person. The answers are in [eval/unanswerable_answers.jsonl](../eval/unanswerable_answers.jsonl), and `python -m eval.unanswerable_eval --n 50 --provider google` runs it again.
 
 ### Measuring the guardrail instead of trusting it
 

@@ -76,10 +76,30 @@ class Settings:
     api_keys: str = field(default="", repr=False)
     # only for a laptop. With no keys and this off, the service refuses to start
     auth_disabled: bool = False
+    # sign-in tokens from an identity provider (api/identity.py). All three go together, or none
+    jwt_issuer: str = ""
+    jwt_audience: str = ""
+    jwt_jwks_url: str = ""
+    jwt_groups_claim: str = "groups"
     # the most the service will spend on the model in one UTC day, in dollars. 0 turns it off
     daily_budget_usd: float = 20.0
     # text, or json (one object per line, with the request id). The container image sets json
     log_format: str = "text"
+
+    @property
+    def jwt_enabled(self) -> bool:
+        """Whether tokens are accepted. Raises if only part of it is set, which would leave a check out."""
+        parts = {
+            "JWT_ISSUER": self.jwt_issuer, "JWT_AUDIENCE": self.jwt_audience, "JWT_JWKS_URL": self.jwt_jwks_url
+        }
+        missing = [name for name, value in parts.items() if not value]
+        if len(missing) == len(parts):
+            return False
+        if missing:
+            raise SettingsError(f"{', '.join(missing)} must be set as well for sign-in tokens to be checked")
+        if not self.jwt_jwks_url.startswith("https://"):
+            raise SettingsError("JWT_JWKS_URL must be an https address, or the keys could be replaced on the way")
+        return True
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -104,6 +124,10 @@ class Settings:
             fallback_to_retrieval=_flag(env, "FALLBACK_TO_RETRIEVAL", defaults.fallback_to_retrieval),
             api_keys=env.get("API_KEYS", ""),
             auth_disabled=_flag(env, "API_AUTH_DISABLED", defaults.auth_disabled),
+            jwt_issuer=env.get("JWT_ISSUER", "").strip(),
+            jwt_audience=env.get("JWT_AUDIENCE", "").strip(),
+            jwt_jwks_url=env.get("JWT_JWKS_URL", "").strip(),
+            jwt_groups_claim=env.get("JWT_GROUPS_CLAIM", "").strip() or defaults.jwt_groups_claim,
             daily_budget_usd=_number(env, "DAILY_BUDGET_USD", defaults.daily_budget_usd, minimum=0.0),
             log_format=_choice(env, "LOG_FORMAT", defaults.log_format, ("text", "json")),
         )

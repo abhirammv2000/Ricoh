@@ -45,7 +45,7 @@ def _call(query, cid="t1"):
 @pytest.fixture
 def fake_retrieval(monkeypatch):
     """Fake search_docs, one chunk named after the query."""
-    def _search(query, **kw):
+    def _search(query, access=None, **kw):
         return [{
             "id": f"chunk-{query}",
             "text": f"text for {query}",
@@ -97,7 +97,7 @@ def test_tool_is_withdrawn_on_the_final_turn(monkeypatch, fake_retrieval):
 
 def test_empty_query_does_not_reach_the_retriever(monkeypatch):
     called = []
-    monkeypatch.setattr(tools, "search_docs", lambda q, **kw: called.append(q) or [])
+    monkeypatch.setattr(tools, "search_docs", lambda q, access=None, **kw: called.append(q) or [])
     llm = ScriptedLLM([[_call("")], "done"])
     monkeypatch.setattr(tools, "get_llm", lambda: llm)
     out = tools.run_tool_loop("q")

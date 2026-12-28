@@ -1,0 +1,79 @@
+{
+  "machine": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel, Windows",
+  "documents": 10000,
+  "chunks": 23329,
+  "vectors_mb": 34.2,
+  "recall": {
+    "ricoh, 733 documents": {
+      "@1": 0.78,
+      "@3": 0.89,
+      "@5": 0.94
+    },
+    "ricoh, 10,000 documents": {
+      "@1": 0.75,
+      "@3": 0.93,
+      "@5": 0.94
+    },
+    "techqa, 10,000 documents": {
+      "@1": 0.502,
+      "@3": 0.659,
+      "@5": 0.733
+    },
+    "techqa, vector only": {
+      "@1": 0.48,
+      "@3": 0.621,
+      "@5": 0.677
+    },
+    "techqa, keyword only": {
+      "@1": 0.47,
+      "@3": 0.587,
+      "@5": 0.625
+    }
+  },
+  "search_time": {
+    "whole retrieval, now": {
+      "p50_ms": 59.4,
+      "p95_ms": 76.2
+    },
+    "query embedding": {
+      "p50_ms": 47.4,
+      "p95_ms": 64.4
+    },
+    "keyword, before (rank_bm25)": {
+      "p50_ms": 474.3,
+      "p95_ms": 1299.7
+    },
+    "keyword, now (inverted index)": {
+      "p50_ms": 3.9,
+      "p95_ms": 9.2
+    },
+    "vector, before (Chroma HNSW)": {
+      "p50_ms": 5.6,
+      "p95_ms": 12.2
+    },
+    "vector, now (exact)": {
+      "p50_ms": 1.1,
+      "p95_ms": 1.6
+    },
+    "filtered vector, Chroma where": {
+      "p50_ms": 67.8,
+      "p95_ms": 111.5
+    }
+  },
+  "keyword_scores_identical_to_rank_bm25": true,
+  "share_of_true_top_10_found_by_hnsw": 0.969,
+  "access": {
+    "searches": 2130,
+    "documents_returned": 6697,
+    "documents_leaked": 0,
+    "ricoh recall for a caller who reads only ricoh": {
+      "@1": 0.75,
+      "@3": 0.93,
+      "@5": 0.94
+    },
+    "whole retrieval with access control": {
+      "p50_ms": 90.3,
+      "p95_ms": 239.7
+    }
+  }
+}

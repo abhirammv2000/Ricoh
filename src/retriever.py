@@ -3,18 +3,27 @@
 Vector search runs offline with chromadb's bundled MiniLM, so retrieval needs no API key. BM25
 catches exact things the vectors miss, like error codes and model numbers. Both indexes are saved
 to disk. RRF merges the two ranked lists by rank, because their scores aren't comparable.
+
+Both searches score every chunk and are exact. Chroma stores the vectors, but its approximate index is not used to
+search them: with 10,000 documents a plain matrix product takes a few milliseconds, never misses a neighbour, and lets
+a document the caller may not read be left out before ranking (src/access.py). docs/SCALE.md has the measurements.
 """
 
 from __future__ import annotations
 
 import logging
 import pickle
+import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import chromadb
-from rank_bm25 import BM25Okapi
+import numpy as np
+from chromadb.utils import embedding_functions
 
+from src.access import AccessError, AccessPolicy, Principal, current_policy
+from src.bm25 import InvertedBM25, top_rows
 from src.config import (
     BM25_CHUNKS_PATH,
     BM25_INDEX_PATH,
@@ -49,13 +58,19 @@ _reranker = None
 
 # making a retriever reopens chroma and unpickles the whole BM25 index, so share one
 _retriever: HybridRetriever | None = None
+_retriever_lock = threading.Lock()
+
+# how many different sets of groups to keep a ready-made mask for
+MAX_CACHED_MASKS = 256
 
 
 def get_retriever() -> HybridRetriever:
     """The shared HybridRetriever, made on first use. Call reset_retriever() after rebuilding the index."""
     global _retriever
     if _retriever is None:
-        _retriever = HybridRetriever()
+        with _retriever_lock:  # two first requests at once would load the index twice
+            if _retriever is None:
+                _retriever = HybridRetriever()
     return _retriever
 
 
@@ -73,13 +88,6 @@ def _get_embedding_function():
     """
     if not EMBEDDING_MODEL:
         return None
-    try:
-        from chromadb.utils import embedding_functions
-    except ImportError as exc:  # pragma: no cover - env dependent
-        raise ImportError(
-            "EMBEDDING_MODEL is set but the dependency is missing. "
-            "Run: pip install -r requirements-enhanced.txt"
-        ) from exc
     logger.info("Using embedding model '%s'.", EMBEDDING_MODEL)
     return embedding_functions.SentenceTransformerEmbeddingFunction(
         model_name=EMBEDDING_MODEL
@@ -106,6 +114,15 @@ def _get_reranker(enabled: bool | None = None):
         logger.info("Loading cross-encoder reranker '%s'...", RERANKER_MODEL)
         _reranker = CrossEncoder(RERANKER_MODEL)
     return _reranker
+
+
+@dataclass(frozen=True)
+class _Vectors:
+    """The vector index in memory. Row i of matrix belongs to ids[i], a chunk of documents[i]."""
+
+    ids: list[str]
+    documents: list[str]
+    matrix: np.ndarray
 
 
 class HybridRetriever:
@@ -154,10 +171,17 @@ class HybridRetriever:
         else:
             self.embedding_name = EMBEDDING_MODEL or DEFAULT_EMBEDDING_NAME
 
+        self._embed = embedding_fn or embedding_functions.DefaultEmbeddingFunction()
+
         self._collection = self._client.get_or_create_collection(**collection_kwargs)
 
+        # the vectors in memory, read from chroma on the first search and dropped when the index changes
+        self._vectors: _Vectors | None = None
+        self._masks: dict[tuple[str, frozenset[str]], tuple[np.ndarray, np.ndarray]] = {}
+        self._load_lock = threading.Lock()
+
         # load the saved BM25 index if there is one
-        self._bm25: BM25Okapi | None = None
+        self._bm25: InvertedBM25 | None = None
         self._bm25_chunks: list[dict[str, Any]] = []
         self._load_bm25()
 
@@ -192,7 +216,9 @@ class HybridRetriever:
             # a pickle runs code when it is loaded, so a file that differs from the manifest is not loaded
             check_files(self._persist_dir, self._bm25_index_path, self._bm25_chunks_path)
             with open(self._bm25_index_path, "rb") as f:
-                self._bm25 = pickle.load(f)
+                saved = pickle.load(f)
+            # an index built before src/bm25.py existed holds a BM25Okapi
+            self._bm25 = saved if isinstance(saved, InvertedBM25) else InvertedBM25.from_okapi(saved)
 
             with open(self._bm25_chunks_path, "rb") as f:
                 self._bm25_chunks = pickle.load(f)
@@ -226,6 +252,7 @@ class HybridRetriever:
         changed. BM25 has no incremental update, but rebuilding it from the stored chunks takes about a second.
         index_sync.py calls this on a copy of the live index, never on the live one.
         """
+        self._forget_loaded()
         for name in sorted(remove_documents):
             self._collection.delete(where={"source_document": name})
         if new_chunks:
@@ -237,6 +264,7 @@ class HybridRetriever:
         self._rebuild_bm25(all_chunks)
 
     def _upsert(self, chunks: list[dict[str, Any]]) -> None:
+        self._forget_loaded()
         # chroma caps a single upsert at about 41k docs, so go in batches of 5000
         batch_size = 5_000
 
@@ -271,8 +299,9 @@ class HybridRetriever:
         tokenised_corpus = [
             c["text"].lower().split() for c in chunks
         ]
-        self._bm25 = BM25Okapi(tokenised_corpus)
+        self._bm25 = InvertedBM25(tokenised_corpus)
         self._bm25_chunks = chunks
+        self._forget_loaded()
         self._save_bm25()
         self._write_manifest(chunks)
 
@@ -332,47 +361,93 @@ class HybridRetriever:
             )
         return result
 
+    # what is kept in memory, and who may see it
+
+    def _forget_loaded(self) -> None:
+        with self._load_lock:
+            self._vectors = None
+            self._masks.clear()
+
+    def _load_vectors(self) -> _Vectors:
+        """Every vector in the collection as one matrix, with the id and document of each row."""
+        with self._load_lock:
+            if self._vectors is None:
+                stored = self._collection.get(include=["embeddings", "metadatas"])
+                matrix = np.asarray(stored["embeddings"], dtype=np.float32)
+                if matrix.size:
+                    # unit length, so a dot product is the cosine similarity
+                    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+                    matrix = matrix / np.where(norms == 0, 1, norms)
+                self._vectors = _Vectors(
+                    ids=stored["ids"],
+                    documents=[str(m["source_document"]) for m in stored["metadatas"]],
+                    matrix=matrix,
+                )
+            return self._vectors
+
+    def document_names(self) -> list[str]:
+        """Every document in the index, by name."""
+        return sorted({c["source_document"] for c in self._bm25_chunks} | set(self._load_vectors().documents))
+
+    def _readable_rows(self, policy: AccessPolicy, principal: Principal) -> tuple[np.ndarray, np.ndarray]:
+        """Which vector rows and which BM25 rows this caller may read, as two arrays of true and false."""
+        key = (policy.version, policy.groups_of(principal))
+        found = self._masks.get(key)
+        if found is None:
+            vector_documents = self._load_vectors().documents
+            bm25_documents = [c["source_document"] for c in self._bm25_chunks]
+            readable = policy.readable({*vector_documents, *bm25_documents}, principal)
+            found = (
+                np.array([d in readable for d in vector_documents], dtype=bool),
+                np.array([d in readable for d in bm25_documents], dtype=bool),
+            )
+            with self._load_lock:
+                if len(self._masks) >= MAX_CACHED_MASKS:
+                    self._masks.clear()
+                self._masks[key] = found
+        return found
+
     # vector search
 
     def _vector_search(
         self,
         query: str,
         top_k: int = RETRIEVAL_TOP_K,
+        allowed: np.ndarray | None = None,
     ) -> list[dict[str, Any]]:
-        """Top chunks from chroma, each with id, text, source, page, chunk_index and a similarity score."""
-        count = self._collection.count()
-        if count == 0:
-            # an empty collection makes chroma raise a confusing TypeError, so return early
+        """The top chunks by cosine similarity, each with id, text, source, page, chunk_index and score."""
+        vectors = self._load_vectors()
+        if not vectors.ids:
             logger.warning("Vector store is empty; returning no vector hits.")
             return []
 
-        results = self._collection.query(
-            query_texts=[query],
-            n_results=min(top_k, count),
-            include=["documents", "metadatas", "distances"],
-        )
-
-        # chroma returns one list per query text
-        ids = results["ids"][0]
-        docs = results["documents"][0]
-        metas = results["metadatas"][0]
-        dists = results["distances"][0]
-
-        ranked: list[dict[str, Any]] = []
-        for doc_id, doc, meta, dist in zip(ids, docs, metas, dists, strict=False):
-            ranked.append(
-                {
-                    "id": doc_id,
-                    "text": doc,
-                    "source_document": meta["source_document"],
-                    "page_number": meta["page_number"],
-                    "chunk_index": meta["chunk_index"],
-                    # chroma gives a cosine distance, so flip it into a similarity
-                    "score": 1.0 - dist,
-                }
+        embedded = np.asarray(self._embed([query])[0], dtype=np.float32)
+        if embedded.shape[0] != vectors.matrix.shape[1]:
+            raise ValueError(
+                f"the query vector has {embedded.shape[0]} dimensions and the index has {vectors.matrix.shape[1]}"
             )
+        scores = vectors.matrix @ (embedded / (float(np.linalg.norm(embedded)) or 1.0))
+        rows = top_rows(scores, top_k, allowed)
+        if not len(rows):
+            return []
 
-        return ranked
+        wanted = [vectors.ids[row] for row in rows]
+        stored = self._collection.get(ids=wanted, include=["documents", "metadatas"])
+        by_id = {
+            chunk_id: (text, meta)
+            for chunk_id, text, meta in zip(stored["ids"], stored["documents"], stored["metadatas"], strict=True)
+        }
+        return [
+            {
+                "id": chunk_id,
+                "text": by_id[chunk_id][0],
+                "source_document": by_id[chunk_id][1]["source_document"],
+                "page_number": by_id[chunk_id][1]["page_number"],
+                "chunk_index": by_id[chunk_id][1]["chunk_index"],
+                "score": float(scores[row]),
+            }
+            for chunk_id, row in zip(wanted, rows, strict=True)
+        ]
 
     # bm25 search
 
@@ -380,24 +455,19 @@ class HybridRetriever:
         self,
         query: str,
         top_k: int = RETRIEVAL_TOP_K,
+        allowed: np.ndarray | None = None,
     ) -> list[dict[str, Any]]:
         """Top chunks by BM25, in the same shape as _vector_search but with the raw BM25 score."""
         if self._bm25 is None:
             logger.warning("BM25 index not built; returning empty.")
             return []
 
-        tokenised_query = query.lower().split()
-        scores = self._bm25.get_scores(tokenised_query)
-
-        scored_indices = sorted(
-            enumerate(scores), key=lambda x: x[1], reverse=True
-        )[:top_k]
-
+        scores = self._bm25.get_scores(query.lower().split())
         ranked: list[dict[str, Any]] = []
-        for idx, score in scored_indices:
-            if score <= 0:
+        for row in top_rows(scores, top_k, allowed):
+            if scores[row] <= 0:
                 break  # the rest score zero
-            chunk = self._bm25_chunks[idx]
+            chunk = self._bm25_chunks[row]
             ranked.append(
                 {
                     "id": chunk["id"],
@@ -405,7 +475,7 @@ class HybridRetriever:
                     "source_document": chunk["source_document"],
                     "page_number": chunk["page_number"],
                     "chunk_index": chunk["chunk_index"],
-                    "score": float(score),
+                    "score": float(scores[row]),
                 }
             )
 
@@ -458,20 +528,36 @@ class HybridRetriever:
         top_k: int = RETRIEVAL_TOP_K,
         final_k: int = RETRIEVAL_FINAL_K,
         rerank: bool | None = None,
+        access: Principal | None = None,
     ) -> list[dict[str, Any]]:
         """Vector search and BM25, fused with RRF. This is what the agent calls.
 
         top_k is the candidates per method, final_k how many fused results to return, and rerank
         overrides RERANKER_ENABLED for this call (only the sweep does that).
+
+        access is who is asking. With an access policy set it is required, and documents that caller may not read
+        are left out before ranking. With no policy it is ignored.
         """
+        policy = current_policy()
+        if policy is not None and access is None:
+            raise AccessError("access control is on and this search did not say who is asking")
         logger.info("Retrieving (%s)", describe_query(query))  # the question itself is not logged
 
         # imported here to avoid a cycle (instrumentation imports llm_factory, which imports config)
         from src.instrumentation import span as _span
 
         with _span("retrieval", query=trace_query(query)[:200], top_k=top_k, final_k=final_k) as sp:
-            vector_results = self._vector_search(query, top_k=top_k)
-            bm25_results = self._bm25_search(query, top_k=top_k)
+            vector_allowed = bm25_allowed = None
+            if policy is not None and access is not None:
+                vector_allowed, bm25_allowed = self._readable_rows(policy, access)
+                hidden = int(bm25_allowed.size - bm25_allowed.sum())
+                sp.set(access_subject=access.subject, access_policy=policy.version, chunks_hidden=hidden)
+                logger.info(
+                    "  Access: subject=%s policy=%s hidden=%d of %d chunks",
+                    access.subject, policy.version, hidden, bm25_allowed.size,
+                )
+            vector_results = self._vector_search(query, top_k=top_k, allowed=vector_allowed)
+            bm25_results = self._bm25_search(query, top_k=top_k, allowed=bm25_allowed)
 
             logger.info(
                 "  Vector hits: %d | BM25 hits: %d",
@@ -528,6 +614,11 @@ class HybridRetriever:
             entry["rerank_score"] = float(score)
             out.append(entry)
         return out
+
+    def warm_up(self) -> None:
+        """Load the embedding model and the vectors, so the first question does not wait for them. Returns no text."""
+        self._load_vectors()
+        self._embed(["warm up"])
 
     @property
     def index_size(self) -> int:

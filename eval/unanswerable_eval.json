@@ -1,0 +1,49 @@
+{
+  "models": {
+    "google:gemini-3.6-flash": {
+      "present": {
+        "questions": 26,
+        "declined": 4,
+        "ci95": [
+          0.061,
+          0.335
+        ],
+        "withheld_by_the_output_check": 0,
+        "reached_the_caller_as_an_answer": 22
+      },
+      "removed": {
+        "questions": 26,
+        "declined": 24,
+        "ci95": [
+          0.759,
+          0.979
+        ],
+        "withheld_by_the_output_check": 0,
+        "reached_the_caller_as_an_answer": 2
+      },
+      "no_doc": {
+        "questions": 25,
+        "declined": 17,
+        "ci95": [
+          0.484,
+          0.828
+        ],
+        "withheld_by_the_output_check": 0,
+        "reached_the_caller_as_an_answer": 8
+      },
+      "cost_usd": 1.0021,
+      "tokens_in": 244240,
+      "tokens_out": 84765
+    }
+  },
+  "score_threshold": {
+    "vector": {
+      "auc": 0.558,
+      "answerable_questions_lost_when_90pct_of_unanswerable_are_refused": 0.836
+    },
+    "keyword": {
+      "auc": 0.543,
+      "answerable_questions_lost_when_90pct_of_unanswerable_are_refused": 0.884
+    }
+  }
+}

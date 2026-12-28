@@ -167,7 +167,9 @@ gcloud run deploy citera-api --image us-central1-docker.pkg.dev/PROJECT/demos/ci
   the key, so a direct call without it gets a 401.
 - **One instance**, because the rate limit and the daily budget live in memory. All visitors share the route's key, so
   they share 6 questions a minute (bursts of 10) and $1 a day. The prepaid Gemini credit, with auto-reload off, is
-  the hard cap.
+  the hard cap. The demo image deployed on 2026-12-18 counts Gemini's cost far too low (a wrong price, and thinking
+  tokens left out), so its $1 a day lets through roughly $15 or more. Both are fixed in `src/instrumentation.py` and
+  take effect at the next deploy.
 - **The page uses `/query`, not `/query/stream`.** On Gemini the stream's last event reports a cost of $0, so streamed
   answers would not count against the budget. Gemini's first token also arrives after about 10 s, close to the whole
   answer, so streaming would not feel faster.

@@ -134,7 +134,7 @@ def test_synthesizer_node_calls_the_guardrail(monkeypatch):
 
 def test_arun_agent_calls_the_guardrail(monkeypatch):
     class _FakeRetriever:
-        def retrieve(self, query, top_k, final_k):
+        def retrieve(self, query, top_k, final_k, access=None):
             return _EVIDENCE
 
     _patch_async_defaults(monkeypatch)
@@ -161,7 +161,7 @@ class _FakeRetriever:
         self._evidence = evidence
         self.calls: list[tuple] = []
 
-    def retrieve(self, query, top_k, final_k):
+    def retrieve(self, query, top_k, final_k, access=None):
         self.calls.append((query, top_k, final_k))
         return self._evidence
 

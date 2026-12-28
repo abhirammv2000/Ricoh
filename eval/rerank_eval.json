@@ -1,0 +1,123 @@
+{
+  "documents": 10000,
+  "sets": {
+    "ricoh": {
+      "questions": 100,
+      "settings": {
+        "no reranker": {
+          "@1": 0.75,
+          "@3": 0.93,
+          "@5": 0.94,
+          "vs none @1": {
+            "better": 0,
+            "worse": 0,
+            "p": 1.0
+          },
+          "vs none @5": {
+            "better": 0,
+            "worse": 0,
+            "p": 1.0
+          }
+        },
+        "reranker, best of 20": {
+          "@1": 0.76,
+          "@3": 0.95,
+          "@5": 0.96,
+          "vs none @1": {
+            "better": 12,
+            "worse": 11,
+            "p": 1.0
+          },
+          "vs none @5": {
+            "better": 2,
+            "worse": 0,
+            "p": 0.5
+          }
+        },
+        "reranker, best of 50": {
+          "@1": 0.74,
+          "@3": 0.94,
+          "@5": 0.95,
+          "vs none @1": {
+            "better": 11,
+            "worse": 12,
+            "p": 1.0
+          },
+          "vs none @5": {
+            "better": 2,
+            "worse": 1,
+            "p": 1.0
+          }
+        }
+      },
+      "right document in the pool": {
+        "narrow": 0.97,
+        "wide": 0.98
+      }
+    },
+    "techqa": {
+      "questions": 200,
+      "settings": {
+        "no reranker": {
+          "@1": 0.5,
+          "@3": 0.66,
+          "@5": 0.73,
+          "vs none @1": {
+            "better": 0,
+            "worse": 0,
+            "p": 1.0
+          },
+          "vs none @5": {
+            "better": 0,
+            "worse": 0,
+            "p": 1.0
+          }
+        },
+        "reranker, best of 20": {
+          "@1": 0.52,
+          "@3": 0.685,
+          "@5": 0.715,
+          "vs none @1": {
+            "better": 18,
+            "worse": 14,
+            "p": 0.5966
+          },
+          "vs none @5": {
+            "better": 12,
+            "worse": 15,
+            "p": 0.7011
+          }
+        },
+        "reranker, best of 50": {
+          "@1": 0.515,
+          "@3": 0.675,
+          "@5": 0.705,
+          "vs none @1": {
+            "better": 17,
+            "worse": 14,
+            "p": 0.7201
+          },
+          "vs none @5": {
+            "better": 12,
+            "worse": 17,
+            "p": 0.4583
+          }
+        }
+      },
+      "right document in the pool": {
+        "narrow": 0.85,
+        "wide": 0.88
+      }
+    }
+  },
+  "rerank_time": {
+    "20": {
+      "p50_ms": 3162.7,
+      "p95_ms": 3236.4
+    },
+    "50": {
+      "p50_ms": 7763.2,
+      "p95_ms": 8002.3
+    }
+  }
+}

@@ -48,7 +48,7 @@ def patched_paths(monkeypatch):
             calls["synth"] = state
             return {"final_answer": answer}
 
-        def _tool(q):
+        def _tool(q, access=None):
             calls["tool"] = q
             return {"answer": "tool answer"}
 

@@ -92,6 +92,9 @@ CHROMA_DIR: Path = Path(os.getenv("CHROMA_DIR", PROJECT_ROOT / "chroma_db"))
 BM25_INDEX_PATH: Path = CHROMA_DIR / "bm25_index.pkl"
 BM25_CHUNKS_PATH: Path = CHROMA_DIR / "bm25_chunks.pkl"
 
+# who may read which document (src/access.py). Empty means access control is off and every caller reads everything
+ACCESS_POLICY_PATH: str = os.getenv("ACCESS_POLICY_PATH", "").strip()
+
 # set when serving a smaller corpus, so the UI can say so
 DEMO_MODE: bool = env_flag("DEMO_MODE")
 

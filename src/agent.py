@@ -19,6 +19,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, ValidationError
 
+from src.access import Principal, cache_scope
 from src.config import (  # noqa: F401 - triggers config.py logging setup
     RETRIEVAL_FINAL_K,
     RETRIEVAL_TOP_K,
@@ -55,6 +56,7 @@ class AgentState(TypedDict):
     verification_status: str                 # "SUFFICIENT" | "INSUFFICIENT"
     final_answer: str                        # synthesised response
     iterations: int                          # loop counter (max 2)
+    access: Principal | None                 # who is asking, for the retriever (src/access.py)
 
 
 # prompts
@@ -140,6 +142,11 @@ PROMPT_VERSION: str = hashlib.sha256(SYNTHESIZER_PROMPT.encode()).hexdigest()[:8
 REFUSAL_MARKER = "information unavailable"
 
 
+# the reply when there is no evidence at all, for example because the caller may read nothing relevant. The model
+# would be paid to say the same sentence, or could answer from memory instead
+NO_EVIDENCE_ANSWER = "Information unavailable in provided documents."
+
+
 def is_refusal(answer: str) -> bool:
     return REFUSAL_MARKER in " ".join(answer.lower().split())
 
@@ -206,6 +213,9 @@ def quarantine_suspicious_evidence(evidence: list[dict[str, Any]]) -> list[dict[
     return kept
 
 
+NO_EVIDENCE_BLOCK = "(no evidence retrieved)"
+
+
 def _format_evidence_block(evidence: list[dict[str, Any]], quarantine: bool = True) -> str:
     """Numbered text block of the evidence, for the prompts.
 
@@ -215,7 +225,7 @@ def _format_evidence_block(evidence: list[dict[str, Any]], quarantine: bool = Tr
     if quarantine:
         evidence = quarantine_suspicious_evidence(evidence)
     if not evidence:
-        return "(no evidence retrieved)"
+        return NO_EVIDENCE_BLOCK
 
     lines: list[str] = []
     for i, e in enumerate(evidence, 1):
@@ -312,6 +322,7 @@ def retriever_node(state: AgentState) -> dict[str, Any]:
             query=sq,
             top_k=RETRIEVAL_TOP_K,
             final_k=RETRIEVAL_FINAL_K,
+            access=state.get("access"),
         )
         for r in results:
             if r["id"] not in seen_ids:
@@ -330,6 +341,7 @@ def retriever_node(state: AgentState) -> dict[str, Any]:
                 query=refined_query,
                 top_k=RETRIEVAL_TOP_K,
                 final_k=RETRIEVAL_FINAL_K,
+                access=state.get("access"),
             )
             for r in results:
                 if r["id"] not in seen_ids:
@@ -376,9 +388,11 @@ def verifier_node(state: AgentState) -> dict[str, Any]:
 
 def synthesizer_node(state: AgentState) -> dict[str, Any]:
     """Write the final answer with [Document Name, Page X] citations."""
-    llm = get_llm()
-
     evidence_block = _format_evidence_block(state["retrieved_evidence"])
+    if evidence_block == NO_EVIDENCE_BLOCK:
+        return {"final_answer": NO_EVIDENCE_ANSWER}
+
+    llm = get_llm()
     prompt = SYNTHESIZER_PROMPT.format(
         user_query=state["user_query"],
         evidence_block=evidence_block,
@@ -476,7 +490,7 @@ def get_agent_graph(
 
 # public api
 
-def initial_state(query: str, use_planner: bool | None = None) -> AgentState:
+def initial_state(query: str, use_planner: bool | None = None, access: Principal | None = None) -> AgentState:
     """Starting state for a run. Without the planner, sub_queries is just the raw question."""
     use_planner = USE_PLANNER if use_planner is None else use_planner
     return {
@@ -487,6 +501,7 @@ def initial_state(query: str, use_planner: bool | None = None) -> AgentState:
         "verification_status": "",
         "final_answer": "",
         "iterations": 0,
+        "access": access,
     }
 
 
@@ -495,6 +510,7 @@ def run_agent(
     use_planner: bool | None = None,
     use_verifier: bool | None = None,
     history: Sequence[Turn] | None = None,
+    access: Principal | None = None,
 ) -> str:
     """Answer one question with the configured pipeline.
 
@@ -507,8 +523,10 @@ def run_agent(
         query = condense_query(history, query)
 
     cache = get_semantic_cache()
+    # an answer is only reused for callers who can read the same documents
+    scope = cache_scope(access) if cache is not None else ""
     if cache is not None:
-        hit = cache.lookup(query)
+        hit = cache.lookup(query, scope)
         if hit is not None:
             with span("cache", cache_hit=True, kind=hit.kind, similarity=hit.similarity):
                 pass
@@ -518,26 +536,26 @@ def run_agent(
     if USE_ROUTER:
         from src.router import route_and_run
 
-        answer = route_and_run(query)
+        answer = route_and_run(query, access=access)
         if cache is not None:
-            cache.store(query, answer)
+            cache.store(query, answer, scope)
         return answer
 
     # tool loop: the model runs its own searches, so it skips the graph
     if USE_TOOL_LOOP:
         from src.tools import run_tool_loop
 
-        answer = run_tool_loop(query)["answer"]
+        answer = run_tool_loop(query, access=access)["answer"]
         if cache is not None:
-            cache.store(query, answer)
+            cache.store(query, answer, scope)
         return answer
 
     agent = get_agent_graph(use_planner=use_planner, use_verifier=use_verifier)
-    final_state = agent.invoke(initial_state(query, use_planner=use_planner))
+    final_state = agent.invoke(initial_state(query, use_planner=use_planner, access=access))
     answer = final_state["final_answer"]
 
     if cache is not None:
-        cache.store(query, answer)
+        cache.store(query, answer, scope)
     return answer
 
 
@@ -556,7 +574,7 @@ def async_pipeline_supported() -> bool:
     return get_semantic_cache() is None
 
 
-async def arun_agent(query: str) -> str:
+async def arun_agent(query: str, access: Principal | None = None) -> str:
     """Async version of run_agent, for the default pipeline only.
 
     The flags and the cache add calls that aren't async yet, so it raises AsyncNotSupportedError
@@ -582,15 +600,20 @@ async def arun_agent(query: str) -> str:
         query,
         top_k=RETRIEVAL_TOP_K,
         final_k=RETRIEVAL_FINAL_K,
+        access=access,
     )
     evidence_block = _format_evidence_block(evidence)
+    if evidence_block == NO_EVIDENCE_BLOCK:
+        return NO_EVIDENCE_ANSWER
     prompt = SYNTHESIZER_PROMPT.format(user_query=query, evidence_block=evidence_block)
     answer = await instrumented_ainvoke(llm, prompt, stage="synthesizer")
     record_citation_guardrail(answer, evidence)
     return answer
 
 
-async def astream_agent(query: str, result: StreamResult) -> AsyncIterator[str]:
+async def astream_agent(
+    query: str, result: StreamResult, access: Principal | None = None
+) -> AsyncIterator[str]:
     """Stream the answer for the default pipeline, with the same steps as arun_agent.
 
     This is a plain async iterator over the model's stream, so cancelling the task that reads it (a
@@ -609,8 +632,14 @@ async def astream_agent(query: str, result: StreamResult) -> AsyncIterator[str]:
         query,
         top_k=RETRIEVAL_TOP_K,
         final_k=RETRIEVAL_FINAL_K,
+        access=access,
     )
-    prompt = SYNTHESIZER_PROMPT.format(user_query=query, evidence_block=_format_evidence_block(evidence))
+    evidence_block = _format_evidence_block(evidence)
+    if evidence_block == NO_EVIDENCE_BLOCK:
+        result.ttft_seconds = result.total_seconds = time.perf_counter() - started
+        yield NO_EVIDENCE_ANSWER
+        return
+    prompt = SYNTHESIZER_PROMPT.format(user_query=query, evidence_block=evidence_block)
     answer_parts: list[str] = []
     async for chunk in instrumented_astream(llm, prompt, stage="synthesizer"):
         text = _chunk_text(chunk)
@@ -656,6 +685,7 @@ def stream_agent(
     use_planner: bool | None = None,
     use_verifier: bool | None = None,
     history: Sequence[Turn] | None = None,
+    access: Principal | None = None,
 ) -> Iterator[str]:
     """Stream the synthesizer's answer as it is written.
 
@@ -671,7 +701,7 @@ def stream_agent(
             query = standalone
 
     graph = get_agent_graph(use_planner=use_planner, use_verifier=use_verifier)
-    init = initial_state(query, use_planner=use_planner)
+    init = initial_state(query, use_planner=use_planner, access=access)
 
     started = time.perf_counter()
     for mode, data in graph.stream(init, stream_mode=["messages", "values"]):
@@ -685,6 +715,10 @@ def stream_agent(
                     yield text
         elif mode == "values":
             result.final_state = dict(data)
+    if result.ttft_seconds is None and result.final_state and result.final_state.get("final_answer"):
+        # with no evidence the model is not called, so there were no tokens to stream
+        result.ttft_seconds = time.perf_counter() - started
+        yield result.final_state["final_answer"]
     result.total_seconds = time.perf_counter() - started
 
 

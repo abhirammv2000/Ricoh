@@ -9,7 +9,7 @@ A question goes in, an answer with page-level citations comes out.
 
 ```
 POST /query  ->  check the key and the rate limit  ->  is the index fit?  ->  take a slot
-                  ->  retrieve (vector + BM25, fused)  ->  withhold suspicious chunks
+                  ->  retrieve what this caller may read (vector + BM25, fused)  ->  withhold suspicious chunks
                   ->  one model call, which must cite  ->  record metrics and the trace  ->  answer
 ```
 
@@ -22,7 +22,10 @@ All by environment variable. A value that is set and wrong stops the service at 
 
 | Variable | Default | What it does |
 |---|---|---|
-| `API_KEYS` | none | Who may call. Comma separated, each `label:secret` or just a secret. Required: the service will not start without it. |
+| `API_KEYS` | none | Who may call. Comma separated, each `label:secret` or just a secret. The service will not start without it, unless sign-in tokens are set up. |
+| `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_JWKS_URL` | none | Accept sign-in tokens from an identity provider. Set all three or none. |
+| `JWT_GROUPS_CLAIM` | `groups` | Where a token holds the person's groups. |
+| `ACCESS_POLICY_PATH` | none | Who may read which document ([ACCESS_CONTROL.md](ACCESS_CONTROL.md)). Without it every caller reads everything. |
 | `API_AUTH_DISABLED` | `false` | `true` runs with no authentication. For a laptop only. |
 | `ANTHROPIC_API_KEY` | none | The model provider's key. `/ready` fails without it. |
 | `LLM_PROVIDER` | `anthropic` | `anthropic`, `openai`, `google` or `self_hosted`. |

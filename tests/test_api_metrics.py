@@ -118,7 +118,7 @@ def test_metrics_are_served_in_the_prometheus_text_format():
 
 
 def test_requests_are_counted_by_endpoint_and_status(monkeypatch):
-    async def fine(q):
+    async def fine(q, access=None):
         return "Choose Network [a.pdf, Page 1]."
 
     monkeypatch.setattr(apimod, "arun_agent", fine)
@@ -136,7 +136,7 @@ def test_requests_are_counted_by_endpoint_and_status(monkeypatch):
 def test_an_answer_and_a_refusal_are_counted_apart(monkeypatch):
     answers = iter(["Choose Network [a.pdf, Page 1].", "Information unavailable in provided documents."])
 
-    async def scripted(q):
+    async def scripted(q, access=None):
         return next(answers)
 
     monkeypatch.setattr(apimod, "arun_agent", scripted)
@@ -149,7 +149,7 @@ def test_an_answer_and_a_refusal_are_counted_apart(monkeypatch):
 
 
 def test_a_failed_question_is_an_error_outcome_and_an_error_code(monkeypatch):
-    async def broken(q):
+    async def broken(q, access=None):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(apimod, "arun_agent", broken)
@@ -171,7 +171,7 @@ def test_unknown_paths_share_one_label_so_a_scanner_cannot_create_series():
 
 
 def test_no_question_text_ever_reaches_the_metrics(monkeypatch):
-    async def fine(q):
+    async def fine(q, access=None):
         return "ok [a.pdf, Page 1]."
 
     monkeypatch.setattr(apimod, "arun_agent", fine)
@@ -207,7 +207,7 @@ def test_a_trace_records_what_produced_the_answer(monkeypatch):
             seen["meta"] = dict(self.record.meta)
             return super().__exit__(*exc)
 
-    async def fine(q):
+    async def fine(q, access=None):
         return "ok [a.pdf, Page 1]."
 
     monkeypatch.setattr(apimod, "record_run", Spy)

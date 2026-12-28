@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.access import Principal
 from src.config import RETRIEVAL_FINAL_K, RETRIEVAL_TOP_K
 from src.instrumentation import span
 from src.retriever import get_retriever
@@ -35,13 +36,13 @@ def confidence_signals(results: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def route(query: str) -> dict[str, Any]:
+def route(query: str, access: Principal | None = None) -> dict[str, Any]:
     """A partial agent state, so the eval harness can score a routed run."""
     from src.agent import is_refusal, synthesizer_node
     from src.tools import run_tool_loop
 
     results = get_retriever().retrieve(
-        query, top_k=RETRIEVAL_TOP_K, final_k=RETRIEVAL_FINAL_K
+        query, top_k=RETRIEVAL_TOP_K, final_k=RETRIEVAL_FINAL_K, access=access
     )
     answer = synthesizer_node(
         {"user_query": query, "retrieved_evidence": results}
@@ -59,7 +60,7 @@ def route(query: str) -> dict[str, Any]:
 
     with span("router", decision="escalate", **signals):
         pass
-    loop = run_tool_loop(query)
+    loop = run_tool_loop(query, access=access)
     return {
         "final_answer": loop["answer"],
         "retrieved_evidence": loop.get("evidence", []),
@@ -68,5 +69,5 @@ def route(query: str) -> dict[str, Any]:
     }
 
 
-def route_and_run(query: str) -> str:
-    return route(query)["final_answer"]
+def route_and_run(query: str, access: Principal | None = None) -> str:
+    return route(query, access=access)["final_answer"]
