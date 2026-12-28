@@ -3,6 +3,15 @@
 
 export const MAX_QUERY_CHARS = 2000;
 
+// Each team has its own API key, and the API decides from the key which documents a question may search. This is a
+// demo, so the visitor picks the team. With real users it would come from their sign-in.
+export type Team = "both" | "ricoh" | "ibm";
+export type TeamKeys = Partial<Record<Team, string>>;
+
+export function keysFrom(env: Record<string, string | undefined>): TeamKeys {
+  return { both: env.CITERA_API_KEY, ricoh: env.CITERA_API_KEY_RICOH, ibm: env.CITERA_API_KEY_IBM };
+}
+
 // headers from the API that the page uses: how long to wait after a 429, and why an answer is degraded
 const PASSED_HEADERS = ["retry-after", "x-citera-degraded", "x-request-id"];
 
@@ -12,16 +21,18 @@ function json(body: unknown, status: number): Response {
 
 export interface ProxyEnv {
   apiUrl?: string;
-  apiKey?: string;
+  apiKeys?: TeamKeys;
 }
 
 export async function forwardQuestion(request: Request, env: ProxyEnv, fetchImpl: typeof fetch = fetch): Promise<Response> {
-  if (!env.apiUrl || !env.apiKey) return json({ detail: "The demo is not configured." }, 500);
+  if (!env.apiUrl || !env.apiKeys) return json({ detail: "The demo is not configured." }, 500);
 
   let query = "";
+  let team: unknown = "both";
   try {
     const body = await request.json();
     query = typeof body?.query === "string" ? body.query.trim() : "";
+    team = body?.team ?? "both";
   } catch {
     // fall through to the 400 below
   }
@@ -29,11 +40,15 @@ export async function forwardQuestion(request: Request, env: ProxyEnv, fetchImpl
     return json({ detail: `Ask a question of 1 to ${MAX_QUERY_CHARS} characters.` }, 400);
   }
 
+  if (team !== "both" && team !== "ricoh" && team !== "ibm") return json({ detail: "Unknown team." }, 400);
+  const apiKey = env.apiKeys[team];
+  if (!apiKey) return json({ detail: "The demo is not configured." }, 500); // never fall back to a key that sees more
+
   let upstream: Response;
   try {
     upstream = await fetchImpl(`${env.apiUrl.replace(/\/$/, "")}/query`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-API-Key": env.apiKey },
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
       body: JSON.stringify({ query }),
       // a cold start (about 30 s) plus an answer (about 10 s) fits, and the function is allowed 60 s
       signal: AbortSignal.timeout(55_000),

@@ -129,6 +129,12 @@ jobs:
           if docker run --rm --entrypoint sh citera-api:ci -c 'ls -a /app | grep -x ".env"'; then echo ".env is in the image"; exit 1; fi
           docker image ls citera-api:ci --format 'image size: {{.Size}}'
 
+      - name: The embedding model is in the image, for the user the service runs as
+        # with no network, so a model that would be downloaded at every start fails here
+        run: |
+          docker run --rm --network none --entrypoint python citera-api:ci -c \
+            "from chromadb.utils import embedding_functions as ef; print(len(ef.DefaultEmbeddingFunction()(['hello'])[0]))"
+
       - name: Refuses to start with no API keys
         run: |
           if docker run --rm -e ANTHROPIC_API_KEY=sk-fake citera-api:ci > refuse.log 2>&1; then echo "it started with no keys"; exit 1; fi

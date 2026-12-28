@@ -1,0 +1,17 @@
+# The public demo: the API image plus the 10,000-document index and an access policy.
+#
+# The index is not in the repository. Build it first with the two commands in docs/SCALE.md, then:
+#
+#   docker build -f Dockerfile.api -t citera-api .
+#   docker build -f Dockerfile.scale --build-context index=eval/indexes/scale/index -t citera-api-scale .
+#
+# It needs 2 GB of memory. callers in the policy are API key labels, so API_KEYS has to hold a key for each of them.
+ARG BASE=citera-api
+FROM ${BASE}
+
+COPY --from=index --chown=appuser . /app/index/
+COPY ops/demo_access_policy.json /app/access_policy.json
+
+ENV CHROMA_DIR=/app/index \
+    ACCESS_POLICY_PATH=/app/access_policy.json \
+    DEMO_MODE=false

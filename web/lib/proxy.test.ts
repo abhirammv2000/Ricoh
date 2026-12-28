@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { forwardQuestion, wakeUp } from "./proxy";
 
-const env = { apiUrl: "https://citera-api.example/", apiKey: "secret-key" };
+const env = { apiUrl: "https://citera-api.example/", apiKeys: { both: "secret-key", ricoh: "ricoh-key" } };
 
 function post(body: unknown): Request {
   return new Request("http://site/api/ask", { method: "POST", body: JSON.stringify(body) });
@@ -30,6 +30,18 @@ describe("forwardQuestion", () => {
     expect((await forwardQuestion(post({ query: "x".repeat(2001) }), env, upstream)).status).toBe(400);
     expect((await forwardQuestion(new Request("http://site", { method: "POST", body: "not json" }), env, upstream)).status).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("sends the key of the team that is asking, and never another team's", async () => {
+    const upstream = vi.fn().mockImplementation(() => Promise.resolve(new Response("{}")));
+    await forwardQuestion(post({ query: "q", team: "ricoh" }), env, upstream);
+    expect(upstream.mock.calls[0][1].headers["X-API-Key"]).toBe("ricoh-key");
+
+    expect((await forwardQuestion(post({ query: "q", team: "ibm" }), env, upstream)).status).toBe(500); // no key set
+    for (const team of ["admin", "constructor", 1, ["both"]]) {
+      expect((await forwardQuestion(post({ query: "q", team }), env, upstream)).status).toBe(400);
+    }
+    expect(upstream).toHaveBeenCalledTimes(1);
   });
 
   it("passes a rate limit through with its Retry-After", async () => {

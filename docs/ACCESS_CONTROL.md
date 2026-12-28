@@ -95,6 +95,13 @@ read only the IBM notes, and one who may read nothing. The 2,130 searches return
 one the caller may not read. The Ricoh reader found the right document as often as someone with full access
 ([SCALE.md](SCALE.md)).
 
+## On the live demo
+
+https://citera-theta.vercel.app runs with [ops/demo_access_policy.json](../ops/demo_access_policy.json). The visitor
+picks one of three teams and the server-side route sends that team's API key, which the browser never sees. Because
+anyone can pick any team, the demo shows how the rules work and does not protect anything. Sign-in tokens are not
+turned on there. They were tested with generated keys, and not with a real identity provider.
+
 ## What it does not do
 
 - It works on whole documents. A page or a paragraph cannot have its own readers.

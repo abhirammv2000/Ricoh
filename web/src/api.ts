@@ -1,3 +1,5 @@
+import type { Team } from "../lib/proxy";
+
 export interface Source {
   document: string;
   page: number | string;
@@ -17,13 +19,13 @@ export interface QueryResult {
 export class AskError extends Error {}
 
 // turns every failure into a sentence a visitor can act on
-export async function ask(query: string): Promise<QueryResult> {
+export async function ask(query: string, team: Team): Promise<QueryResult> {
   let response: Response;
   try {
     response = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, team }),
     });
   } catch {
     throw new AskError("Could not reach the demo. Check your connection and try again.");

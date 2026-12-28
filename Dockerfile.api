@@ -26,18 +26,22 @@ RUN pip install --upgrade pip && pip install -r requirements-api.txt
 COPY requirements-providers.txt .
 RUN pip install -r requirements-providers.txt
 
-# The embedding model ships in the image. Chroma downloads it (79 MB) on first use otherwise, which would make the
-# first request slow and fail outright where there is no outbound access.
-RUN python -c "from chromadb.utils import embedding_functions as ef; ef.ONNXMiniLM_L6_V2()(['warm up'])"
+RUN useradd --create-home --uid 1000 appuser
+
+# The embedding model ships in the image. Chroma downloads it (79 MB) on first use otherwise, which would make every
+# start slow and fail outright where there is no outbound access. It is saved in the home folder of whoever runs this,
+# so that has to be the user the service runs as.
+USER appuser
+RUN python -c "from chromadb.utils import embedding_functions as ef; ef.ONNXMiniLM_L6_V2()(['warm up'])" \
+    && rm -f ~/.cache/chroma/onnx_models/all-MiniLM-L6-v2/onnx.tar.gz
+USER root
 
 COPY src/ ./src/
 COPY api/ ./api/
 COPY demo_index/ ./demo_index/
 
-# Run as a user that owns only what it must write: the index folder (Chroma writes to it when it opens) and the traces.
-RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p /var/log/citera \
-    && chown -R appuser /app/demo_index /var/log/citera
+# The service's user owns only what it must write: the index folder (Chroma writes to it when it opens) and the traces.
+RUN mkdir -p /var/log/citera && chown -R appuser /app/demo_index /var/log/citera
 USER appuser
 
 # What a deployed service should do. Each can be overridden with -e.

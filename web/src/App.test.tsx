@@ -34,6 +34,16 @@ describe("App", () => {
     expect(await screen.findByText(/declined instead of guessing/)).toBeInTheDocument();
   });
 
+  it("asks as the team that was picked and says so on the answer", async () => {
+    const fetchMock = mockFetch(() => Response.json({ answer: "Information unavailable in provided documents.", cost_usd: 0, llm_calls: 1, latency_seconds: 2 }));
+    render(<App />);
+    await userEvent.click(screen.getByRole("radio", { name: /IBM support/ }));
+    await userEvent.click(screen.getByRole("button", { name: "What does the media matching feature do?" }));
+    expect(await screen.findByText("Asked as IBM support")).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([url]) => url === "/api/ask") as unknown as [string, RequestInit];
+    expect(JSON.parse(call[1].body as string).team).toBe("ibm");
+  });
+
   it("tells the visitor how long to wait at the rate limit", async () => {
     mockFetch(() => new Response('{"detail":"rate limit exceeded"}', { status: 429, headers: { "Retry-After": "9" } }));
     render(<App />);
