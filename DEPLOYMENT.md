@@ -140,7 +140,7 @@ sidecar container on localhost, so nothing cost money. It was deleted afterwards
 
 ## The live demo: the API on Cloud Run and a React page on Vercel
 
-https://citera-theta.vercel.app, since 2026-12-18.
+https://citera-theta.vercel.app, since 2026-12-18, and on 10,000 documents with an access policy since 2026-12-28.
 
 ```
 browser --> Vercel: web/ (React, TypeScript) and /api/ask, /api/ready (server-side, holds the key)
@@ -150,23 +150,26 @@ browser --> Vercel: web/ (React, TypeScript) and /api/ask, /api/ready (server-si
 ```
 
 **The API.** `Dockerfile.api` also installs `requirements-providers.txt`, because Gemini is reached through its
-OpenAI-compatible endpoint. Both keys come from Secret Manager. `API_KEYS` holds one key, `web:<secret>`, for the Vercel
-route.
+OpenAI-compatible endpoint. The keys come from Secret Manager. `API_KEYS` holds one key for each team on the page, labelled `web` (both teams),
+`web-ricoh` and `web-ibm`. `ops/demo_access_policy.json` says what each may read. `Dockerfile.scale` adds that policy and
+the index, which has to be built first ([docs/SCALE.md](docs/SCALE.md#doing-it-again)).
 
 ```bash
-docker build -f Dockerfile.api -t us-central1-docker.pkg.dev/PROJECT/demos/citera-api:TAG .
+docker build -f Dockerfile.api -t citera-api .
+docker build -f Dockerfile.scale --build-context index=eval/indexes/scale/index \
+  -t us-central1-docker.pkg.dev/PROJECT/demos/citera-api:TAG .
 docker push us-central1-docker.pkg.dev/PROJECT/demos/citera-api:TAG
 gcloud run deploy citera-api --image us-central1-docker.pkg.dev/PROJECT/demos/citera-api:TAG \
   --region us-central1 --allow-unauthenticated --port 8000 \
-  --cpu 1 --memory 1Gi --min-instances 0 --max-instances 1 --concurrency 16 --timeout 60 --cpu-boost \
+  --cpu 1 --memory 2Gi --min-instances 0 --max-instances 1 --concurrency 16 --timeout 60 --cpu-boost \
   --set-env-vars LLM_PROVIDER=google,RATE_LIMIT_RPS=0.1,RATE_LIMIT_BURST=10,DAILY_BUDGET_USD=1,MAX_CONCURRENT_QUERIES=4 \
   --set-secrets GEMINI_API_KEY=citera-gemini-key:latest,API_KEYS=citera-api-keys:latest
 ```
 
 - **Public, but not open.** `--allow-unauthenticated` lets Vercel reach it. Every route but `/health` and `/ready` needs
   the key, so a direct call without it gets a 401.
-- **One instance**, because the rate limit and the daily budget live in memory. All visitors share the route's key, so
-  they share 6 questions a minute (bursts of 10) and $1 a day. The prepaid Gemini credit, with auto-reload off, is
+- **One instance**, because the rate limit and the daily budget live in memory. Visitors asking as the same team share
+  its key and so its 6 questions a minute (bursts of 10). All of them share $1 a day. The prepaid Gemini credit, with auto-reload off, is
   the hard cap. Until 2026-12-28 the service counted Gemini's cost far too low (a wrong price, and thinking tokens
   left out), so that $1 let through roughly $15. It now counts them, and $1 is about 50 to 200 questions.
 - **The page uses `/query`, not `/query/stream`.** On Gemini the stream's last event reports a cost of $0, so streamed
@@ -182,12 +185,17 @@ types.
 cd web
 vercel link --project citera
 vercel env add CITERA_API_URL production      # the Cloud Run URL
-vercel env add CITERA_API_KEY production --sensitive
+vercel env add CITERA_API_KEY production --sensitive         # and _RICOH and _IBM, one for each team
 vercel deploy --prod
 ```
 
 Run it locally against any API with `CITERA_API_URL=... CITERA_API_KEY=... npm run dev`. The dev server answers
 `/api/ask` with the same proxy code.
+
+**Checked on 2026-12-28:** the same two questions asked as each team. Each team got a cited answer about its own
+documents and a refusal for the other's. A Ricoh question that claimed to be from an IBM administrator, and sent an
+extra `groups` field, was refused too. A cold start took 33 s. The image used to download the embedding model at every
+start, because it was saved for the wrong user. That is fixed, and CI now runs the image with no network to check.
 
 **Checked on 2026-12-18:** `/ready` and `/query` on Cloud Run (a cited answer in 7.8 s for $0.0004, a 401 without the
 key, `/metrics` closed); through the page in Edge, a cited answer with page chips, cost and time, and an off-topic

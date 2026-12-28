@@ -89,7 +89,8 @@ the same machine did 11 a second. The build peaked at 1.2 GB of memory and skipp
 - The times were taken with the laptop plugged in. On battery the same search took about five times as long.
 - These are search times for one caller at a time. Load with many callers was not measured at this size.
 - The recall numbers are about finding the document. Answer quality was judged at 733 documents and not at 10,000.
-- The live demo still serves 46 documents. This index is not deployed.
+- The live demo has served this index since 2026-12-28, on one Cloud Run instance with 1 CPU and 2 GB. It starts in
+  about 33 seconds after a quiet spell. The times above are from the laptop, not from there.
 
 ## Doing it again
 

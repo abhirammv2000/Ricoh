@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rules": [
+    {"documents": ["ibm_*"], "groups": ["ibm-support"]},
+    {"documents": ["*"], "groups": ["ricoh-support"]}
+  ],
+  "callers": {
+    "web": ["ricoh-support", "ibm-support"],
+    "web-ricoh": ["ricoh-support"],
+    "web-ibm": ["ibm-support"]
+  }
+}
