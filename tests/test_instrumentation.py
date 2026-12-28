@@ -74,3 +74,14 @@ def test_ainvoke_records_an_error_span_and_reraises():
         assert "upstream call failed" in rec.spans[0].error
 
     asyncio.run(body())
+
+
+def test_thinking_tokens_that_only_show_in_the_total_are_counted_and_billed():
+    from src.instrumentation import _cost, _token_counts
+
+    # what Gemini's OpenAI-compatible endpoint really sent back for a one-line answer
+    gemini = {"input_tokens": 42, "output_tokens": 5, "total_tokens": 229, "input_token_details": {}}
+    assert _token_counts(gemini)["output_tokens"] == 187
+    assert _cost("gemini-3.6-flash", gemini) == pytest.approx((42 * 1.50 + 187 * 7.50) / 1e6)
+    claude = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120, "input_token_details": {"cache_read": 80}}
+    assert _token_counts(claude)["output_tokens"] == 20

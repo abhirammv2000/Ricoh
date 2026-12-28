@@ -1,6 +1,7 @@
 # Cross-provider bakeoff
 
 **Generated:** 2026-09-12 16:00:32  
+**Correction, 2026-12-27:** the Google cost is far too low, from a wrong price and uncounted thinking tokens. See docs/EVALUATION.md.  
 **Judge:** `claude-opus-5` (constant across providers)  
 **Questions:** 20, sampled from the generated dev split  
 

@@ -18,12 +18,14 @@ present and removed are the same questions, so the only difference between them 
 from __future__ import annotations
 
 import argparse
+import contextvars
 import json
 import math
 import random
 import tempfile
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,7 @@ from src import config
 from src.access import Principal
 from src.agent import SYNTHESIZER_PROMPT, _format_evidence_block, cited_docs, follows_answer_contract, is_refusal
 from src.config import PROJECT_ROOT, RETRIEVAL_FINAL_K, RETRIEVAL_TOP_K
+from src.instrumentation import invoke, record_run
 from src.retriever import HybridRetriever
 
 OUT = PROJECT_ROOT / "eval" / "unanswerable_eval"
@@ -117,7 +120,6 @@ def ollama(model: str, url: str) -> Callable[[str], str]:
 
 
 def paid(provider: str) -> tuple[str, Callable[[str], str]]:
-    from src.instrumentation import invoke
     from src.llm_factory import default_model_label, get_llm
 
     llm = get_llm(provider)
@@ -141,9 +143,10 @@ def pick(retriever: HybridRetriever, questions: list[dict], n: int) -> list[tupl
             for item in (("present", a), ("removed", a), ("no_doc", b))]
 
 
-def run(retriever: HybridRetriever, questions: list[dict], n: int, ask: Callable[[str], str], out: Path) -> list[dict]:
-    rows = []
-    with tempfile.TemporaryDirectory() as tmp, open(out, "w", encoding="utf-8") as log:
+def prompts(retriever: HybridRetriever, questions: list[dict], n: int) -> list[dict[str, Any]]:
+    """What the model will be asked, built first so that nothing changes the access policy while it is answering."""
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
         try:
             hide(Path(tmp), [])
             for group, q in pick(retriever, questions, n):
@@ -152,27 +155,53 @@ def run(retriever: HybridRetriever, questions: list[dict], n: int, ask: Callable
                 shown = {c["source_document"] for c in evidence}
                 if group == "removed" and shown & set(q["expected_sources"]):
                     raise RuntimeError("the hidden document was retrieved")
-                started = time.perf_counter()
-                answer = ask(
-                    SYNTHESIZER_PROMPT.format(
-                        user_query=q["question"], evidence_block=_format_evidence_block(evidence)
-                    )
+                prompt = SYNTHESIZER_PROMPT.format(
+                    user_query=q["question"], evidence_block=_format_evidence_block(evidence)
                 )
-                row = {
-                    "group": group,
-                    "id": q["id"],
-                    "declined": is_refusal(answer),
-                    "withheld": not follows_answer_contract(answer),
-                    "cites_only_what_it_was_shown": cited_docs(answer) <= shown,
-                    "seconds": round(time.perf_counter() - started, 1),
-                    "answer": answer,
-                }
+                out.append({"group": group, "id": q["id"], "shown": shown, "prompt": prompt})
+        finally:
+            config.ACCESS_POLICY_PATH = ""
+    return out
+
+
+def run(asked: list[dict[str, Any]], ask: Callable[[str], str], out: Path, workers: int = 1,
+        may_go_on: Callable[[], bool] = lambda: True) -> list[dict]:
+    """Ask everything and write each answer down as it arrives. Stops asking when may_go_on says no."""
+
+    def one(item: dict[str, Any]) -> dict | None:
+        if not may_go_on():
+            return None
+        started = time.perf_counter()
+        answer = ask(item["prompt"])
+        return {
+            "group": item["group"],
+            "id": item["id"],
+            "declined": is_refusal(answer),
+            "withheld": not follows_answer_contract(answer),
+            "cites_only_what_it_was_shown": cited_docs(answer) <= item["shown"],
+            "seconds": round(time.perf_counter() - started, 1),
+            "shown": sorted(item["shown"]),
+            "answer": answer,
+        }
+
+    rows = []
+    with open(out, "w", encoding="utf-8") as log, ThreadPoolExecutor(workers) as pool:
+        # each call gets a copy of the context, so its cost is added to the run that is open here
+        waiting = [pool.submit(contextvars.copy_context().run, one, item) for item in asked]
+        try:
+            for done in as_completed(waiting):
+                row = done.result()
+                if row is None:
+                    continue
                 rows.append(row)
                 log.write(json.dumps(row, ensure_ascii=False) + "\n")
                 log.flush()
-                print(f"{len(rows):4} {group:8} {q['id']}  declined={row['declined']}  {row['seconds']} s", flush=True)
-        finally:
-            config.ACCESS_POLICY_PATH = ""
+                print(f"{len(rows):4} {row['group']:8} {row['id']}  declined={row['declined']}", flush=True)
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
+    if len(rows) < len(asked):
+        print(f"stopped at the spending limit after {len(rows)} of {len(asked)}")
     return rows
 
 
@@ -200,6 +229,7 @@ def main() -> None:
     parser.add_argument("--model", default="qwen2.5-coder:7b", help="for ollama")
     parser.add_argument("--url", default="http://localhost:11434")
     parser.add_argument("--scores-only", action="store_true")
+    parser.add_argument("--max-usd", type=float, default=0.50, help="stop a paid run at this cost")
     parser.add_argument("--yes", action="store_true", help="do not ask before using a paid model")
     args = parser.parse_args()
 
@@ -217,8 +247,19 @@ def main() -> None:
             if not args.yes and input(f"{args.n * 3} calls to a paid model ({args.provider}). Go on? [y/N] ") != "y":
                 return
             name, ask = paid(args.provider)
-        rows = run(retriever, questions, args.n, ask, SCALE_DIR / f"unanswerable_{name.replace(':', '_')}.jsonl")
-        result["models"][name] = summarise(rows)
+        asked = prompts(retriever, questions, args.n)
+        workers = 1 if args.provider == "ollama" else 5
+        with record_run(query="unanswerable_eval") as spent:
+            rows = run(
+                asked, ask, SCALE_DIR / f"unanswerable_{name.replace(':', '_')}.jsonl", workers,
+                lambda: spent.total_cost_usd < args.max_usd,
+            )
+        result["models"][name] = {
+            **summarise(rows),
+            "cost_usd": round(spent.total_cost_usd, 4),
+            "tokens_in": spent.total_input_tokens,
+            "tokens_out": spent.total_output_tokens,
+        }
         print(json.dumps(result["models"][name], indent=1))
     path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
