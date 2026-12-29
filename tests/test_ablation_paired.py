@@ -24,7 +24,7 @@ def test_unjudged_questions_are_left_out_and_ties_do_not_count():
 
 
 def test_the_numbers_quoted_in_the_docs_come_from_the_saved_runs(capsys):
-    ap.main()
+    ap.main([])
     out = capsys.readouterr().out
     assert "0.9608 -> 0.9782  +0.0173" in out
     assert "higher on 22, lower on 5, p=0.0015" in out

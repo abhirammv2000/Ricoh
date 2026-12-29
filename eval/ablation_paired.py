@@ -1,12 +1,17 @@
 """Compares two saved ablation configs question by question. No model is called.
 
     python -m eval.ablation_paired
+    python -m eval.ablation_paired --refresh    # after a new ablation run
+
+It reads `eval/ablation/scores.json`, which holds only the scores of every question, so anyone can repeat the
+comparison. The full dumps, with questions and answers, stay out of git. --refresh rebuilds the scores from them.
 
 `eval/ablation.py` reports the average of each config. The judge can move a single score by about 0.10, but that noise
 shrinks when many questions are averaged, so the question to ask of a small gain is whether it shows up on more
 questions than it is lost on. This answers that with a bootstrap interval and an exact sign test.
 """
 
+import argparse
 import json
 import random
 import statistics
@@ -17,11 +22,28 @@ ABLATION = Path(__file__).resolve().parent / "ablation"
 SETS = ("generated_questions_dev", "generated_questions_holdout", "multihop_questions")
 A, B, C = "A_retrieve_only", "B_planner", "C_full"
 METRICS = ("correctness", "groundedness", "evidence_recall", "latency_seconds", "cost_usd")
+SCORES = ABLATION / "scores.json"
+
+
+def refresh() -> None:
+    """Copy the scores out of the full dumps of the last ablation run."""
+    scores: dict = {}
+    for dump in sorted(path for s in SETS for path in (ABLATION / s).glob("*_*.json")):
+        questions = json.loads(dump.read_text(encoding="utf-8"))["per_question"]
+        scores.setdefault(dump.parent.name, {})[dump.stem] = [
+            {k: q.get(k) for k in ("id", "iterations", *METRICS)} for q in questions
+        ]
+    if not scores:
+        raise SystemExit("no full dumps found, run `python -m eval.ablation` first")
+    configs = [
+        f'"{s}": {{\n' + ",\n".join(f'"{c}": [\n' + ",\n".join(map(json.dumps, rows)) + "\n]" for c, rows in by.items())
+        for s, by in scores.items()
+    ]
+    SCORES.write_text("{\n" + "\n},\n".join(configs) + "\n}\n}\n", encoding="utf-8", newline="\n")
 
 
 def load(question_set: str, config: str) -> dict:
-    report = json.loads((ABLATION / question_set / f"{config}.json").read_text(encoding="utf-8"))
-    return {q["id"]: q for q in report["per_question"]}
+    return {q["id"]: q for q in json.loads(SCORES.read_text(encoding="utf-8"))[question_set][config]}
 
 
 def sign_test(better: int, worse: int) -> float:
@@ -52,7 +74,11 @@ def compare(pairs: list[tuple[dict, dict]], metric: str) -> dict:
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--refresh", action="store_true", help="rebuild scores.json from the full dumps first")
+    if parser.parse_args(argv).refresh:
+        refresh()
     both_judged = (SETS[0], SETS[2])  # the full pipeline was not run on the held-out questions
     for title, sets, x, y in (
         *((f"planner, {s}", (s,), A, B) for s in SETS),
