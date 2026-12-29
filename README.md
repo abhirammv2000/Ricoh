@@ -34,8 +34,8 @@ The ablation, on the 70 dev questions:
 | B | A + planner | 2.0 | $0.0262 | 1.00 | 0.99 |
 | C | B + verifier and retry | 3.0 | $0.0414 | 1.00 | 0.99 |
 
-- The verifier adds nothing, so it stays off.
-- The planner raises evidence recall from 0.94 to 1.00 on the dev questions. On the 30 held-out questions A and B both reach 0.93 evidence recall, so the gain doesn't carry over. It also costs 1.7x per query, so it stays behind `USE_PLANNER`.
+- The verifier asked for a retry on 0 of 90 questions, so it stays off.
+- The planner raises evidence recall from 0.94 to 1.00 on the dev questions. On the 30 held-out questions A and B both reach 0.93, so that gain doesn't carry over. Across all 120 questions I tested, correctness goes from 0.961 to 0.978 (p = 0.0015). That is a small real gain for 1.6x the cost, so the planner stays behind `USE_PLANNER`.
 - An earlier 10-question set gave flattering numbers. Growing it to 100 moved groundedness from 0.98 to 0.96.
 - A cross-provider test on 20 questions found `gemini-3.6-flash` close to Sonnet on quality (0.95 against 0.99 correctness), while `gpt-4o-mini` loses 0.21 correctness. I first reported Gemini as 50 times cheaper. That was wrong, because of a wrong price in my table and uncounted thinking tokens ([the correction](docs/EVALUATION.md#cross-provider-bakeoff)).
 - On the same 20 questions, a QLoRA fine-tune of Llama 3.1 8B on one GPU scored 0.94 correctness against Sonnet's 0.99. The judge's noise is about 0.10, so that gap is inside it and I cannot say they differ. Groundedness is lower (0.91 against 0.98) and latency is 25 s against 10 s.
