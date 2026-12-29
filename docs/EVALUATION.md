@@ -40,6 +40,7 @@ python -m src.eval_harness            # full quality run (uses the LLM judge)
 python -m src.eval_harness --no-judge # objective metrics only, no API calls
 python -m eval.verify_unanswerable    # audit the "refuse" labels against the corpus
 python -m eval.judge_variance         # measure the judge's own noise floor
+python -m eval.ablation_paired        # compare saved ablation runs question by question, no model calls
 ```
 
 ### Why the judge is a different model
@@ -185,6 +186,21 @@ Two things changed and one did not.
 So config A stays the default. The change is to the reasoning: the planner is roughly neutral here rather than harmful, and it stays behind `USE_PLANNER` for a corpus where retrieval is weak enough for its re-querying to matter. The correctness and behaviour gaps on dev (0.972 -> 0.994, 0.986 -> 1.000) are inside the judge's ±0.10 noise floor and are not load-bearing.
 
 Raw per-config dumps are in `eval/ablation/generated_questions_dev/` (`--n100`) and `_holdout/` (`--split holdout --configs A B`).
+
+### Correction: the planner's gain is small, not zero
+
+The sections above and below dismiss gaps smaller than the judge's 0.10 noise. That was the wrong test. 0.10 is how far one score can move, and an average over 120 questions moves far less. `python -m eval.ablation_paired` compares the same saved runs question by question instead:
+
+| Planner on against off | Questions | Correctness | Difference | 95% interval | Better / worse | p |
+|---|---|---|---|---|---|---|
+| Dev | 70 | 0.972 -> 0.994 | +0.021 | +0.008 to +0.038 | 13 / 2 | 0.007 |
+| Held-out | 30 | 0.968 -> 0.982 | +0.013 | -0.013 to +0.047 | 3 / 1 | 0.63 |
+| Multi-hop | 20 | 0.909 -> 0.919 | +0.010 | -0.008 to +0.028 | 6 / 2 | 0.29 |
+| All three | 120 | 0.961 -> 0.978 | +0.017 | +0.006 to +0.030 | 22 / 5 | 0.0015 |
+
+So the planner does make answers slightly better. The gain points the same way on all three sets, but only the dev set is large enough to show it alone. It costs 64% more per question and takes 5.6 seconds longer, and the number of answers scoring under 0.8 goes from 5 to 4. Config A stays the default because of that price, not because the planner does nothing.
+
+The verifier is different. Across the 90 questions it ran on, it asked for a retry 0 times, so it added a model call to every question and never changed what happened next.
 
 ### The ablation on a multi-hop set
 
